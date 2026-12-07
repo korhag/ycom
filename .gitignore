@@ -1,0 +1,24 @@
+# Godot cache and export credentials
+/.godot/
+export_credentials.cfg
+
+# Generated desktop builds, recordings, benchmarks and local tools
+/builds/*
+!/builds/.gdignore
+/.toolchain/
+/art/reference/*
+!/art/reference/.gdignore
+
+# Local editor, OS and Python files
+/.vscode/
+/.idea/
+/.agents/
+/.codex/
+/.aws/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+__pycache__/
+*.py[cod]
+/.venv/

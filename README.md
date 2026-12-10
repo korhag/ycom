@@ -61,7 +61,7 @@ For an offline install, put the official 4.5.1-stable editor archive for your OS
 | --- | --- |
 | Click a squadmate, click its card, or press 1–3 | Select the active soldier |
 | Hover a reachable tile | Inspect the route, movement cost, cover, remaining AP, and shots available from that position |
-| Click inside the solid teal boundary | Move up to four steps for 1 AP |
+| Click inside the solid teal or amber boundary | Move up to four steps for 1 AP. Amber marks the last AP |
 | Click a tile in the dashed amber range | Pin a five- to eight-step route. Select **Move · 2 AP** or press Enter to commit |
 | Hover a hostile, then click | Inspect the hit chance, damage on a hit, and cover or flank modifiers |
 | Click a guard in the current doorway list | Lean out and inspect the shot from the jamb |
@@ -76,15 +76,17 @@ For an offline install, put the official 4.5.1-stable editor archive for your OS
 | Outfit or F | Change the selected soldier’s face, headgear, pack, and coat. Drag to rotate the soldier. |
 | Esc / F11 | Open or close the menu / toggle fullscreen |
 
+In Depot operations, **Battlefield resolution** shows the 3D render dimensions and cycles through **Native**, **720p cap**, and **540p cap**. Native is the default. The optional caps fit the 3D scene within 1280 × 720 or 960 × 540. The 540p option also simplifies shadows. The interface stays at display resolution in every preset. Upgrading from the earlier default 720p cap restores Native and keeps saved outfits.
+
 Crew and guards stand with their weight over one boot. Beside a tram or tall wall they stay upright and turn slightly toward its edge. Behind low cover they plant the front boot and lower the rear knee to the ground. The tallest adjacent cover sets the stance. Destroying that cover can bring a soldier back to their feet.
 
 Mira’s close-cut jacket and quick first step, Vale’s broad back and heavier landing, and Ivo’s longer stride carry through the battlefield and outfit screen. On a longer route the runner pitches forward, takes the landing through the hips and shoulders, and shortens the last two steps before cover.
 
 The workshop walls run between tiles. The west door is one tile wide and the south entrance is two. Stop beside a jamb to see its **From this tile** list. **Via doorway** marks a sight line through an opening. Click the guard or their row to lean, then fire for 1 AP or cancel for free. Guards can return fire through the same opening. The jamb protects against a shot from its covered side, and stopping in the opening leaves the soldier exposed to that direction.
 
-Each soldier has two action points per round. One AP buys four walking steps, a carbine shot, or a grenade throw. The route follows the shortest open path around obstacles and living units. Its color changes where the second action starts. The **From this tile** list shows visible guards, their distance, and their hit odds even when the move would spend the last AP. Guards beyond the carbine’s range are marked **Out of range**. Shields show the protected tile edges. A half-filled shield marks low cover, and a solid shield marks the tram or a workshop wall.
+Each soldier has two action points per round. One AP buys four walking steps, a carbine shot, or a grenade throw. The route follows the shortest open path around obstacles and living units. Its color changes where the second action starts, and the remaining movement boundary and route are amber when the soldier has one AP left. The **From this tile** list shows visible guards, their distance, and their hit odds even when the move would spend the last AP. Guards beyond the carbine’s range are marked **Out of range**. Shields show the protected tile edges. A half-filled shield marks low cover, and a solid shield marks the tram or a workshop wall.
 
-Shot range is eight tiles, counted horizontally and vertically. Within three tiles the base chance is 85%. Each additional tile costs 5 percentage points. Half cover costs 20 and full cover costs 40. Bypassing the target’s remaining cover adds 10 and turns the marker yellow. A target without adjacent cover is labeled Exposed. Legal shots use the displayed chance, clamped to 10–95%. An intact wall crossing the sight line disables Fire.
+Hover an available equipment slot to see its circular range guide around the selected soldier. Shot range is eight tiles and grenade throw range is five tiles, counted horizontally and vertically. Targeting also requires a clear line of sight. Within three tiles the base shot chance is 85%. Each additional tile costs 5 percentage points. Half cover costs 20 and full cover costs 40. Bypassing the target’s remaining cover adds 10 and turns the marker yellow. A target without adjacent cover is labeled Exposed. Legal shots use the displayed chance, clamped to 10–95%. An intact wall crossing the sight line disables Fire.
 
 Ivo and the Warden each start with one grenade. A grenade or fuel drum affects a three-by-three area and can trigger nearby drums. The preview shows the entire chain and names anyone caught. Every affected unit takes three damage, including allies, once per chain. When a grenade hits a panel, the blast centers on the tile against its struck face. The orange marks identify every panel that will break. Destroyed cover and wall panels leave walkable rubble. The tram stays intact.
 
@@ -134,10 +136,19 @@ After the initial import, run both the rules tests and the mouse-and-keyboard mi
 
 The checks cover four-, five-, eight-, and nine-step routes, detours, AP costs, preview odds, doorways and breaches, casualties, inventory, and outfits. The mission measures muzzle alignment, standing knee bend, kneeling contact, and planted-foot drift.
 
-To watch the playthrough and measure frame times, run `"$godot" --fullscreen -- --check-mission` or `& $godot --fullscreen -- --check-mission`. The same arguments work with the exported game executable for your platform. Append `--900p` to test reduced rendering resolution, or `--capture-dir=/absolute/path` with a writable folder to save gameplay images. Mission checks leave saved preferences alone.
+To watch the playthrough and measure frame times, run `"$godot" --fullscreen -- --check-mission` or `& $godot --fullscreen -- --check-mission`. The same arguments work with the exported game executable for your platform. Append `--capture-dir=/absolute/path` with a writable folder to save gameplay images. The legacy `--900p` diagnostic sets a 5/6 scale for the playthrough. Mission checks leave saved preferences alone.
+
+On the Quanta mini PC, open PowerShell in the folder containing `Switchyard.exe` and leave the game window focused during the run.
+
+```powershell
+$benchmarkLog = Join-Path $PWD 'benchmark-720p.log'
+& .\Switchyard.exe --log-file $benchmarkLog --windowed --resolution 1280x720 --disable-vsync --max-fps 0 -- --check-mission --benchmark-720p
+```
+
+The log reports the adapter, render size, and frame times for panning, movement, combat, and explosions with camera motion. The 60 FPS target is a 95th-percentile frame time of 16.7 ms or less and a 99th-percentile frame time of 25 ms or less in each phase. The benchmark reports `pass`, `fail`, or `invalid`. Use `--benchmark-540p` and a different log filename to measure the lower preset in the same window size.
 
 ## Artwork
 
-Godot imports the supplied character models, textures, and equipment icons directly. To regenerate artwork, the scripts under `art/crew_source/` and `art/depot_source/` use Python 3 with NumPy and Pillow. Both depot texture scripts load Liberation Sans Bold from `/usr/share/fonts/liberation/LiberationSans-Bold.ttf`. When regenerating on another system, point those scripts to the local copy of that font.
+Godot imports the supplied character models, textures, and equipment icons directly. To regenerate artwork, the scripts under `art/crew_source/` and `art/depot_source/` use Python 3 with NumPy and Pillow. The depot texture scripts use Arial Bold on Windows and Liberation Sans Bold on Linux. Set `SWITCHYARD_ART_FONT` to a bold TrueType font path to override that default.
 
 Godot and its bundled libraries are credited in [the engine notices](LICENSE-engine.txt).

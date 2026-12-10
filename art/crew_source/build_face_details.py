@@ -105,7 +105,7 @@ def paint_face(index):
         glaze(blush,.38*stroke(lower-.002,.002))
         # Sclera stays a warm, dim grey beneath the upper lid.
         aperture=np.clip((upper-y)/.00065,0,1)*np.clip((y-lower)/.00060,0,1)*np.clip(inside*16,0,1)
-        sclera=rgb("d4c8b7")
+        sclera=rgb("c1b7a9")
         lid_shade=.84+.16*np.clip((upper-y)/.004,0,1)
         glaze(sclera*lid_shade[...,None],aperture)
         r=np.sqrt((x-eye_x+.0012)**2+(y-eye_y-.0002)**2)
@@ -114,15 +114,15 @@ def paint_face(index):
         angle=np.arctan2(y-eye_y,x-eye_x)
         glaze(iris*(1.10+.14*np.cos(15*angle)[...,None]),np.clip((.0051-r)/.0011,0,1)*aperture)
         glaze(rgb("282521"),np.clip((.0027-r)/.0005,0,1)*aperture)
-        glaze(rgb("e1d7c4"),.86*spot(eye_x-.0023,eye_y+.0018,.0012,.0010)*aperture)
-        glaze(hair*.68,.80*stroke(upper,.00095))
+        glaze(rgb("d3c8b7"),.62*spot(eye_x-.0023,eye_y+.0018,.0010,.0009)*aperture)
+        glaze(hair*.74,.58*stroke(upper,.00082))
         glaze(blush*.76,.59*stroke(lower,.0008))
         glaze(np.minimum(skin*1.1,1),.56*stroke(lower-.0015,.0010))
         tapered,brow=brow_arch(index,side,x)
         hairlines=.77+.16*np.sin(x*2350 +y*810)+.10*noise(92)
-        thickness=(.0022,.0035,.0033)[index]
+        thickness=(.0018,.0027,.0026)[index]
         brow_hair=hair*(.74,.87,.63)[index]
-        glaze(brow_hair,.88*hairlines*np.exp(-((y-brow)/(.0012+thickness*tapered))**2)*tapered**.4)
+        glaze(brow_hair,.74*hairlines*np.exp(-((y-brow)/(.0012+thickness*tapered))**2)*tapered**.4)
         if index!=1:
             for delta in (-.003,.0008,.004):
                 crow=eye_y-.003+delta+.17*(np.abs(x)-.057)
@@ -136,10 +136,10 @@ def paint_face(index):
     lower=seam-(.0058,.0078,.0046)[index]*width**.68
     def fill_lip(a,b):
         return np.clip((a-y)/.0008,0,1)*np.clip((y-b)/.0008,0,1)*np.clip(width*12,0,1)
-    glaze(blush*.76,.88*fill_lip(upper,seam-.0002))
-    glaze(blush*1.05,.91*fill_lip(seam+.0002,lower))
-    glaze(shade*.65,.83*np.exp(-((y-seam)/.0010)**2)*width**.43)
-    glaze(np.minimum(blush*1.23,1),.43*np.exp(-((y-seam+.0035)/.0011)**2-(u/.57)**4))
+    glaze(blush*.84,.62*fill_lip(upper,seam-.0002))
+    glaze(blush*.98,.62*fill_lip(seam+.0002,lower))
+    glaze(shade*.72,.63*np.exp(-((y-seam)/.0010)**2)*width**.43)
+    glaze(np.minimum(blush*1.13,1),.26*np.exp(-((y-seam+.0035)/.0011)**2-(u/.57)**4))
     glaze(shade,.27*spot(0,mouth-.010,.017,.0032))
     # Texture encodes the ratio to the mesh pigment and preserves its baked AO.
     return np.uint8(np.rint(255*np.clip(tone/(2*skin[None,None,:]),0,1)))

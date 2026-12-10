@@ -5,14 +5,16 @@ signal hostile_chosen(id: int)
 signal turn_ended
 signal gear_changed(key: String)
 signal action_requested(action: String)
+signal equipment_hovered(command: String, hovering: bool)
 
-const INK := Color("#1b292a")
-const INK_LIGHT := Color("#30403f")
-const PAPER := Color("#f2ead7")
-const MUTED := Color("#bdc7b8")
-const GOLD := Color("#f1ba68")
-const LINE := Color("#53605a")
-const RUST := Color("#ed967b")
+const INK := Color("#232420")
+const INK_LIGHT := Color("#34372f")
+const PAPER := Color("#f0e5cc")
+const MUTED := Color("#c5c0ad")
+const GOLD := Color("#e9b76b")
+const LINE := Color("#626052")
+const RUST := Color("#ed9b83")
+const PANEL_TRIM := Color("#82735a")
 const Figure := preload("res://figure.gd")
 const CARBINE_ICON := preload("res://art/item_carbine.png")
 const GRENADE_ICON := preload("res://art/item_grenade.png")
@@ -63,7 +65,7 @@ var gear_buttons := {}
 var turning_preview := false
 var quality_button: Button
 
-func surface(color: Color, border := LINE, radius := 4) -> StyleBoxFlat:
+func surface(color: Color, border := LINE, radius := 2) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
 	style.border_color = border
@@ -74,6 +76,14 @@ func surface(color: Color, border := LINE, radius := 4) -> StyleBoxFlat:
 	style.content_margin_top = 6
 	style.content_margin_bottom = 6
 	return style
+
+func panel_surface() -> StyleBoxFlat:
+	var frame := surface(INK, PANEL_TRIM)
+	frame.border_width_top = 2
+	frame.shadow_color = Color(0.07, 0.065, 0.045, 0.5)
+	frame.shadow_size = 3
+	frame.shadow_offset = Vector2(0, 2)
+	return frame
 
 func label_style(label: Label, size: int, color: Color, bold := false) -> Label:
 	label.add_theme_font_size_override("font_size", size)
@@ -94,11 +104,11 @@ func copy_label(parent: Control, words: String, size: int, color: Color, bold :=
 func button_style(b: Button, highlight := false) -> void:
 	b.add_theme_font_size_override("font_size", 14)
 	for state in ["normal", "hover", "pressed", "disabled"]:
-		var bg: Color = INK_LIGHT if state == "normal" else Color("#465651")
+		var bg: Color = INK_LIGHT if state == "normal" else Color("#4b4d40")
 		if highlight:
 			bg = GOLD if state == "normal" else Color("#ffcf88")
 		if state == "disabled":
-			bg = Color("#293332")
+			bg = Color("#30312a")
 		b.add_theme_stylebox_override(state, surface(bg, GOLD if highlight else LINE))
 		b.add_theme_color_override("font_%s_color" % state, INK if highlight else PAPER)
 	b.add_theme_color_override("font_color", INK if highlight else PAPER)
@@ -122,7 +132,7 @@ func panel_at(preset: Control.LayoutPreset, left: int, top: int, right: int, bot
 	panel.offset_top = top
 	panel.offset_right = right
 	panel.offset_bottom = bottom
-	panel.add_theme_stylebox_override("panel", surface(INK))
+	panel.add_theme_stylebox_override("panel", panel_surface())
 	return panel
 
 func ignore_pointer_tree(control: Control) -> void:
@@ -169,7 +179,7 @@ func add_crew_card(row: HBoxContainer, slot: int) -> void:
 	button.toggle_mode = true
 	button.custom_minimum_size = Vector2(169, 65)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var select_style := surface(Color("#38443d"), GOLD, 3)
+	var select_style := surface(Color("#454337"), GOLD)
 	select_style.border_width_left = 3
 	button.add_theme_stylebox_override("pressed", select_style)
 	button.add_theme_stylebox_override("hover_pressed", select_style)
@@ -219,7 +229,7 @@ func add_crew_card(row: HBoxContainer, slot: int) -> void:
 	portrait.add_child(view)
 	portrait.texture = view.get_texture()
 	var studio := preload("res://late_afternoon.gd")
-	var backdrop := studio.sky(Color("#344345"))
+	var backdrop := studio.sky(Color("#3b403c"))
 	backdrop.ambient_light_color = Color("#bccbd3")
 	backdrop.ambient_light_energy = 0.57
 	view.world_3d.environment = backdrop
@@ -256,6 +266,8 @@ func set_outfits(gears: Array) -> void:
 
 func equipment_slot(parent: HBoxContainer, title: String, command: String, artwork: Texture2D) -> Button:
 	var button := add_button(parent, "", func(): action_requested.emit(command))
+	button.mouse_entered.connect(func(): equipment_hovered.emit(command, true))
+	button.mouse_exited.connect(func(): equipment_hovered.emit(command, false))
 	button.custom_minimum_size = Vector2(123, 43)
 	var content := HBoxContainer.new()
 	content.add_theme_constant_override("separation", 6)
@@ -394,7 +406,7 @@ func _ready() -> void:
 	var title_stack := VBoxContainer.new()
 	title_stack.add_theme_constant_override("separation", 0)
 	title_row.add_child(title_stack)
-	copy_label(title_stack, "S W I T C H Y A R D", 18, PAPER, true)
+	copy_label(title_stack, "SWITCHYARD", 20, PAPER, true)
 	title_stack.add_child(label_style(objective, 12, MUTED))
 	var phase := panel_at(Control.PRESET_TOP_RIGHT, -229, 16, -18, 64)
 	var phase_row := HBoxContainer.new()
@@ -490,14 +502,14 @@ func open_modal(kind: String, heading: String, min_width := 410) -> void:
 	close_modal()
 	modal_type = kind
 	modal = ColorRect.new()
-	modal.color = Color(0.045, 0.074, 0.075, 0.76)
+	modal.color = Color(0.061, 0.061, 0.047, 0.76)
 	root.add_child(modal)
 	modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center := CenterContainer.new()
 	modal.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var panel := PanelContainer.new()
-	var frame := surface(INK, LINE, 6)
+	var frame := panel_surface()
 	frame.content_margin_left = 24
 	frame.content_margin_right = 24
 	frame.content_margin_top = 20
@@ -510,17 +522,18 @@ func open_modal(kind: String, heading: String, min_width := 410) -> void:
 	panel.add_child(modal_box)
 	copy_label(modal_box, heading, 25, GOLD, true)
 
-func show_menu(native_scale: bool) -> void:
+func show_menu(quality_label: String, render_pixels: Vector2i) -> void:
 	open_modal("menu", "Depot operations")
-	copy_label(modal_box, "Click a squadmate or press 1–3 to select.\nHover a destination to see the route and available shots.\nClick inside the solid teal line to move for 1 AP. Click a dashed amber destination and confirm Move for 2 AP.\nSelect Carbine or click a hostile to inspect hit odds. Fire or Enter confirms. Esc or right-click cancels.\nSelect Grenade or press G with Ivo to choose a landing tile. Click a fuel drum to inspect its blast.\nWASD or drag with middle mouse to pan. Scroll, pinch, or use +/− to zoom.\nTab cycles the squad. Enter ends your turn. F11 toggles fullscreen.", 15, PAPER)
+	copy_label(modal_box, "Click a squadmate or press 1–3 to select.\nHover a destination to see the route and available shots.\nClick inside the solid teal line to move for 1 AP. With 1 AP left, the line is solid amber. Click a dashed amber destination and confirm Move for 2 AP.\nSelect Carbine or click a hostile to inspect hit odds. Fire or Enter confirms. Esc or right-click cancels.\nSelect Grenade or press G with Ivo to choose a landing tile. Click a fuel drum to inspect its blast.\nWASD or drag with middle mouse to pan. Scroll, pinch, or use +/− to zoom.\nTab cycles the squad. Enter ends your turn. F11 toggles fullscreen.", 15, PAPER)
 	quality_button = add_button(modal_box, "", func(): action_requested.emit("quality"))
-	set_quality(native_scale)
+	quality_button.tooltip_text = "Cycles through Native, 720p cap and 540p cap."
+	set_quality(quality_label, render_pixels)
 	add_button(modal_box, "Resume mission", close_modal, true)
 	add_button(modal_box, "Restart encounter…", func(): action_requested.emit("confirm_restart"))
 	add_button(modal_box, "Quit to desktop", func(): action_requested.emit("quit"))
 
-func set_quality(native_scale: bool) -> void:
-	quality_button.text = "Battlefield resolution   ·   " + ("Native" if native_scale else "83%  (900p at 1080p)")
+func set_quality(quality_label: String, render_pixels: Vector2i) -> void:
+	quality_button.text = "Battlefield resolution   ·   %s (%d × %d)" % [quality_label, render_pixels.x, render_pixels.y]
 
 func confirm_restart() -> void:
 	open_modal("confirm", "Restart this encounter?")
@@ -560,7 +573,7 @@ func show_gear(unit_name: String, gear: Dictionary, character_id := 0) -> void:
 	preview.add_child(vp)
 	preview.texture = vp.get_texture()
 	var afternoon := preload("res://late_afternoon.gd")
-	vp.world_3d.environment = afternoon.sky(Color("#414e51"))
+	vp.world_3d.environment = afternoon.sky(Color("#464942"))
 	vp.add_child(afternoon.sun())
 	var cam := Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -580,7 +593,7 @@ func show_gear(unit_name: String, gear: Dictionary, character_id := 0) -> void:
 	add_button(modal_box, "Back to mission", close_modal, true)
 
 func update_gear(gear: Dictionary) -> void:
-	var names := {"head":["01", "02", "03"], "helmet":["Bare head","Field helmet","Patrol cap"], "pack":["Canvas satchel","Radio pack","Bedroll"], "color":["Petrol teal","Field ochre","Slate blue"]}
+	var names := {"head":["01", "02", "03"], "helmet":["Bare head","Field helmet","Patrol cap"], "pack":["Canvas satchel","Radio pack","Bedroll"], "color":["Work olive","Rust canvas","Slate blue"]}
 	var labels := {"head":"Face","helmet":"Headgear","pack":"Pack","color":"Jacket"}
 	for k in gear_buttons:
 		gear_buttons[k].text = "%s   ·   %s   ›" % [labels[k], names[k][gear[k]]]

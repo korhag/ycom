@@ -43,7 +43,6 @@ class Build:
     breadth: tuple
     depth: tuple
     grip_offset: tuple
-    hem_lift: float
     back_pleat: float
 
 # Body widths and depths are measured separately at the calf, knee, thigh,
@@ -51,13 +50,13 @@ class Build:
 BUILDS = (
     Build("depot_crew", (-.1,0,.097,.453,.842,.942,1.362,1.480,1.777),
           (1.00,1.06,1.00,1.07,1.04,1.00,.96,1.06,1.07,1.05,1.0),
-          (1.00,1.07,1.00,1.09,1.00,1.00,.97,1.08,1.06,1.03,1.0), (.003,-.009), .090, .002),
+          (1.00,1.07,1.00,1.09,1.00,1.00,.97,1.08,1.06,1.03,1.0), (.003,-.009), .002),
     Build("depot_crew_broad", (-.1,0,.097,.476,.880,.984,1.422,1.536,1.833),
           (1.00,1.14,1.04,1.17,1.13,1.10,1.06,1.20,1.24,1.17,1.0),
-          (1.00,1.14,1.04,1.16,1.08,1.08,1.05,1.23,1.21,1.08,1.0), (.017,-.030), .035, .017),
+          (1.00,1.14,1.04,1.16,1.08,1.08,1.05,1.23,1.21,1.08,1.0), (.017,-.030), .017),
     Build("depot_crew_tall", (-.1,0,.097,.496,.919,1.031,1.464,1.583,1.880),
           (1.00,1.10,1.04,1.13,1.15,1.23,1.25,1.14,1.12,1.08,1.0),
-          (1.00,1.13,1.04,1.12,1.10,1.22,1.27,1.17,1.12,1.04,1.0), (.010,-.021), -.016, .006),
+          (1.00,1.13,1.04,1.12,1.10,1.22,1.27,1.17,1.12,1.04,1.0), (.010,-.021), .006),
 )
 GRIP_BONES = {"Stock", "Muzzle", "PalmL", "Foregrip"}
 
@@ -65,8 +64,8 @@ def fitted(points, build, held=0.0):
     points = np.array(points, dtype=float, copy=True)
     height = points[..., 1].copy()
     head = np.clip((height - 1.30) / .065, 0, 1)
-    points[..., 0] *= 1 - .065 * head
-    points[..., 2] *= 1 - .05 * head
+    points[..., 0] *= 1 - .132 * head
+    points[..., 2] *= 1 - .105 * head
     body = points.copy()
     body[...,0] *= np.interp(height, GIRTH_HEIGHTS, build.breadth)
     body[...,2] *= np.interp(height, GIRTH_HEIGHTS, build.depth)
@@ -75,6 +74,7 @@ def fitted(points, build, held=0.0):
     hem = np.interp(height, [.61,.67,.76,.86,.92], [0,.019,.024,.012,0], left=0, right=0)
     body[...,2] -= hem * np.clip((points[...,2]-.055)/.085,0,1)
     body[...,1] = np.interp(height, PATTERN_HEIGHTS, build.heights)
+    body[...,1] -= .116 * np.maximum(height - 1.335, 0)
     # The gloves and carbine move as one rigid assembly from the original
     # equipment pattern. Its translation also applies to every grip socket.
     if np.any(held):
@@ -172,7 +172,7 @@ class Sculpt:
 
 
 steel, graphite, web, leather = "87928c", "2c3336", "4e5143", "4a3e34"
-khaki, stitch, pants = "93836c", "ab9c83", "696c60"
+khaki, stitch, pants = "93836c", "ab9c83", "4f524d"
 cloth, stripe = dict(dye=.5, rough=.94), dict(dye=1, rough=.66)
 
 
@@ -304,9 +304,7 @@ for tag, s in [("L", -1), ("R", 1)]:
             foot.cord((ankle[0]+edge*.026,y,z),(ankle[0]-edge*.025,y+.016,z+.010),
                       .0024,"827862",surface=HIDE,rough=.85)
 
-# The crew wear canvas workshop coats. The watch have a short oilskin jerkin
-# with salvaged steel slats. Both fit the same articulated sleeves and knees.
-crew = Sculpt("CrewJacket", chest)
+# The watch wear an oilskin shell with a reinforced canvas chest.
 guard = Sculpt("GuardJacket", chest)
 
 def cloth_drape(points):
@@ -348,7 +346,6 @@ def coat_weights(points,joints,weights):
     weights[:,1:]=np.rint(255*amounts[:,1:])
     weights[:,0]=255-weights[:,1:].sum(axis=1)
 
-crew.skinning=coat_weights
 guard.skinning=coat_weights
 
 def garment(sculpt, sections, paint, squareness=.88, **materials):
@@ -386,48 +383,74 @@ def strap(sculpt, waypoints, width, color):
     for start,end in zip(waypoints,waypoints[1:]):
         sculpt.cord(start, end, width, color, depth=.005, surface=HIDE, rough=.71,skinning=coat_weights)
 
-crew_front=garment(crew,[(.681,.164,.123,.010),(.690,.171,.132,.010),(.735,.175,.134,.008),
-    (.800,.172,.126,.007),(.865,.155,.110,.006),(.910,.147,.105,.006),
-    (.952,.148,.111,.003),(1.000,.159,.122,.003),(1.071,.178,.134,-.001),
-    (1.131,.182,.133,-.001),(1.174,.186,.120),(1.195,.202,.112,.002),
-    (1.209,.211,.106,.002),(1.229,.190,.102),(1.250,.151,.091),
-    (1.270,.114,.077),(1.286,.083,.061),(1.300,.061,.054)],
-    "c9cdc1", squareness=.80, **cloth)
-# A split lapel follows the sternum. The undershirt shows in the triangular opening.
-cloth_panel(crew,[(1.109,.011,.003,-.131,.005),(1.160,.033,.004,-.128,.0),
-    (1.216,.044,.006,-.109,0),(1.269,.047,.011,-.078,0),(1.296,.037,.012,-.063,0)], "81816e")
-for side in (-1,1):
-    cloth_panel(crew,[(1.109,.007,.004,-.131,.004),(1.160,.013,.005,-.126,side*.034),
-        (1.208,.020,.007,-.112,side*.059),(1.235,.014,.005,-.095,side*.063),
-        (1.260,.019,.010,-.085,side*.071),(1.285,.017,.009,-.062,side*.059),
-        (1.299,.012,.008,-.051,side*.056)],
-        "e2dfc9", **cloth)
-    # Gusseted carpenter pockets rise on the hip. Their bound top edges
-    # remain visible below the carried arms at the outfit camera.
-    def pocket_face(points):
-        points[:,1]+=side*(points[:,0]-side*.100)*.22
-        return crew_front(points)
-    cloth_panel(crew,[(.744,.029,.002,-.003,side*.104),(.754,.046,.003,-.004,side*.104),
-        (.777,.051,.005,-.006,side*.104),(.823,.051,.007,-.006,side*.101),
-        (.858,.050,.004,-.005,side*.098)],"b5b9aa",sculpt=pocket_face,skinning=coat_weights,**cloth)
-    cloth_panel(crew,[(.846,.050,.002,-.011,side*.098),
-        (.851,.051,.003,-.011,side*.098),(.861,.050,.003,-.007,side*.098)],
-        "cfd0bd",sculpt=pocket_face,skinning=coat_weights,**cloth)
-cloth_panel(crew,[(y,.010,.003,-.003,.009) for y in np.linspace(.703,1.116,26)],
-            "b6b8a8",sculpt=crew_front,skinning=coat_weights,**cloth)
-for level in (.771,.868,.967,1.065):
-    crew.orb((.009,level,-.009),(.005,.005,.002),"897a61",surface=METAL,rough=.72,sculpt=crew_front,skinning=coat_weights)
-for side in (-1,1):
-    # A lapped seam runs down the shoulder from the collar to the sleeve head.
-    seam=[(side*.059,1.276,-.002),(side*.091,1.258,-.003),
-          (side*.143,1.234,-.003),(side*.180,1.213,-.003),(side*.196,1.203,-.003)]
-    for a,b in zip(seam,seam[1:]):
-        crew.cord(a,b,.0024,"c6c6b7",depth=.002,sculpt=crew_front,**cloth)
-cloth_panel(crew,[(1.038,.021,.003,-.003,-.080),(1.052,.037,.004,-.004,-.081),
-    (1.126,.038,.004,-.005,-.080),(1.131,.038,.003,-.005,-.080)],
-    "b8bdaf",sculpt=crew_front,**cloth)
-cloth_panel(crew,[(1.118,.038,.002,-.009,-.080),(1.130,.038,.003,-.008,-.080)],
-            "d0d1bf",sculpt=crew_front,**cloth)
+CREW_COAT_PROFILES = (
+    # Mira: a cropped, fitted dispatch jacket with an angled zip and stand collar.
+    ((.802,.136,.098),(.817,.145,.111),(.850,.152,.114),(.915,.145,.105),
+     (.976,.145,.112),(1.055,.171,.129),(1.114,.179,.135),(1.184,.188,.114),
+     (1.218,.198,.100),(1.243,.171,.094),(1.274,.082,.065),(1.319,.065,.058)),
+    # Vale: a heavy work coat, cut straight through the waist, with a broad shoulder.
+    ((.626,.180,.128,.015),(.658,.194,.141,.015),(.755,.191,.142,.011),
+     (.868,.173,.130),(.995,.177,.129),(1.090,.192,.136),(1.163,.202,.124),
+     (1.216,.207,.109),(1.244,.181,.102),(1.268,.111,.082),(1.286,.067,.056)),
+    # Ivo: a narrow waxed storm shell with a long split skirt and rolled rear collar.
+    ((.687,.166,.123,.022),(.730,.172,.142,.023),(.819,.161,.125,.016),
+     (.935,.145,.107),(1.038,.159,.119),(1.135,.179,.129),(1.201,.193,.106),
+     (1.237,.162,.098),(1.268,.112,.080),(1.308,.078,.073),(1.322,.063,.063)),
+)
+
+
+def make_crew_jacket(role):
+    BATCHES.pop("CrewJacket", None)
+    coat = Sculpt("CrewJacket", chest)
+    coat.skinning = coat_weights
+    attach = garment(coat, CREW_COAT_PROFILES[role], ("c9c8ba", "b8b6a7", "b8c1bb")[role],
+                     squareness=(.89, .72, .83)[role], **cloth)
+
+    def patch(rows, paint, **material):
+        cloth_panel(coat, rows, paint, sculpt=attach, skinning=coat_weights, **material)
+
+    def pocket(x, bottom, width, height):
+        top = bottom+height
+        patch([(bottom,width*.72,.004,-.005,x),(bottom+.017,width,.009,-.009,x),
+               (top-.015,width,.010,-.009,x),(top,width*.97,.005,-.009,x)],
+              "aaa99a", **cloth)
+        patch([(top-.028,width*.98,.004,-.017,x),(top-.011,width*1.02,.006,-.018,x),
+               (top+.006,width,.003,-.016,x)], "c4c0ab", **cloth)
+
+    if role == 0:
+        patch([(.827,.009,.003,-.005,-.039),(.954,.008,.003,-.006,-.013),
+               (1.096,.008,.003,-.006,.013),(1.243,.011,.005,-.008,.050),
+               (1.299,.014,.005,-.008,.041)], "6b6255", surface=HIDE)
+        pocket(-.093,1.010,.043,.115)
+        pocket(.098,.848,.043,.094)
+        patch([(1.257,.026,.004,-.006,-.046),(1.292,.030,.006,-.008,-.038),
+               (1.314,.031,.007,-.010,-.034)], "9c8d79")
+    elif role == 1:
+        for x in (-.106,.103):
+            pocket(x,.770,.058,.138)
+        patch([(.647,.013,.006,-.006,-.024),(.854,.015,.007,-.009,-.022),
+               (1.057,.017,.008,-.010,-.020),(1.216,.019,.006,-.008,-.016)],
+              "8c8877", **cloth)
+        for side in (-1,1):
+            patch([(1.157,.020,.009,-.011,side*.035),(1.210,.033,.009,-.014,side*.077),
+                   (1.260,.029,.007,-.010,side*.070)], "5a564b", surface=HIDE)
+        for level in (.914, 1.084, 1.177):
+            coat.orb((.017,level,-.010),(.006,.006,.004),"807763",
+                     surface=METAL,rough=.85,sculpt=attach,skinning=coat_weights)
+    else:
+        patch([(.708,.018,.003,-.007,.021),(.862,.022,.004,-.008,.021),
+               (1.075,.023,.006,-.010,.021),(1.244,.026,.005,-.013,.021),
+               (1.315,.025,.006,-.012,.019)], "7f8982", **cloth)
+        pocket(.100,.836,.040,.141)
+        patch([(1.039,.021,.004,-.011,-.103),(1.124,.037,.005,-.012,-.100),
+               (1.155,.037,.006,-.014,-.094)], "63736e", surface=HIDE)
+        cloth_panel(coat,[(1.239,.102,.025,.058),(1.268,.093,.031,.081),
+                          (1.295,.074,.031,.086),(1.315,.054,.020,.077)],
+                    "646e64", **cloth)
+
+    for tag, side in (("L",-1), ("R",1)):
+        wrist = V([.112,1.035,-.226]) if side==1 else V([-.035,1.057,-.38])
+        cut_sleeve(tag, side, wrist, False, role)
 
 guard_front=garment(guard,[(.824,.181,.131,.007),(.832,.183,.135,.006),(.861,.183,.133,.005),
     (.893,.178,.130,.002),(.941,.167,.123),(1.025,.180,.130),(1.110,.195,.136,-.003),
@@ -457,13 +480,6 @@ for side in (-1,1):
         (side*.126,1.19,-.112),(side*.131,1.040,-.118)],.012,leather)
 for level in (.855,.979,1.037,1.102,1.173):
     guard.orb((-.008,level,-.004),(.006,.006,.003),"968f7b",surface=METAL,rough=.61,sculpt=guard_front)
-# The rolled weather collar is open at the throat and drops slightly off one shoulder.
-def cowl(points):
-    x,y,z=points.T.copy()
-    angle=np.arctan2(z/.10,x/.16)
-    points[:,1]+=.019*np.sin(angle+.4)+.009*np.cos(3*angle)
-    return points
-
 # This shoulder yoke replaces the upper part of the jerkin. Its broad hem
 # overhangs the last leather section, then rolls in to the stand collar.
 def yoke_fold(points):
@@ -478,8 +494,6 @@ guard.loft((0,0,0),[(1.154,.197,.139,-.003),(1.163,.208,.142,-.003),
     (1.237,.226,.108),(1.246,.206,.101),(1.252,.163,.092),(1.268,.127,.084),
     (1.280,.101,.075),(1.288,.094,.075),(1.299,.091,.072),
     (1.309,.076,.063)],"626e69",sides=40,squareness=.72,sculpt=yoke_fold,rough=.86)
-crew.loft((0,1.267,-.002),[(-.015,.085,.071),(-.004,.087,.074),(.010,.075,.066),
-    (.020,.072,.062),(.027,.064,.057)], "868679",sides=26,sculpt=cowl,rough=.95)
 guard.loft((0,.930,0),[(-.021,.176,.132),(-.017,.178,.133),(.015,.178,.133),(.021,.172,.127)],
            leather,squareness=.70,surface=HIDE,rough=.65)
 guard.tin((.004,.930,-.134),(.044,.030,.010),"988f78",surface=METAL,rough=.56)
@@ -489,7 +503,7 @@ for side in (-1,1):
 
 # Each sleeve is a single sweep from cuff to shoulder. Rings turn through
 # the bent elbow and share both joint weights across the compression folds.
-def cut_sleeve(tag, side, wrist, security):
+def cut_sleeve(tag, side, wrist, security, role=0):
     shoulder,elbow=(BONES[p+tag][1] for p in ("Arm","Fore"))
     fore=elbow-wrist
     arm=shoulder-elbow
@@ -540,14 +554,20 @@ def cut_sleeve(tag, side, wrist, security):
         ceiling=1.301-.48*np.maximum(np.abs(p[:,0])-.050,0)-.045*np.abs(p[:,2])
         p[:,1]-=np.maximum(p[:,1]-ceiling,0)*(.66 if security else .90)
         return p
+    band = (t > seam - .115) & (t < seam - .019) if tag == "R" else np.zeros_like(t, dtype=bool)
     def sleeve_dye(points,color):
         seam_line=np.exp(-((t-seam)/.025)**2)
         cuff_line=np.exp(-((t-cuff)/.027)**2)
         color*=1-.19*seam_line[:,None]-.22*cuff_line[:,None]
         color[t<cuff]*=.72
+        if not security and role==1:
+            color[(t>cuff) & (t<cuff+.12)]*=.66
+        if not security and role==2:
+            color*=.88
         if security:
             # The squared double-cloth cap continues the guard's storm yoke.
-            color[t>seam]=palette("68756e")
+            color[t>seam]=palette("535751")
+            color[band]=palette("dfcbb7")
         return color
     def sleeve_skin(points,joints,weights):
         fore_weight=np.clip((.29-t)/.57,0,1)
@@ -565,6 +585,7 @@ def cut_sleeve(tag, side, wrist, security):
               sculpt=tailor,pigment=sleeve_dye,skinning=sleeve_skin)
     if security:
         part.data["uv"][-1][t>seam,0]=CLOTH*2
+        part.data["uv"][-1][band,0]=CLOTH*2+1
 
 def working_glove(tag,side,wrist):
     part=Sculpt("FieldUniform","Fore"+tag)
@@ -608,8 +629,7 @@ def working_glove(tag,side,wrist):
 
 for tag,s in [("L",-1),("R",1)]:
     wrist=V([.112,1.035,-.226]) if s==1 else V([-.035,1.057,-.38])
-    for security in (False,True):
-        cut_sleeve(tag,s,wrist,security)
+    cut_sleeve(tag,s,wrist,True)
     working_glove(tag,s,wrist)
 
 # Fictional survey carbine, carried diagonally across the chest.
@@ -956,15 +976,15 @@ for idx in range(3):
     elif idx == 1:
         for side in (-1,1):
             radio_webbing(kit,side)
-        kit.tin((0,1.105,.154),(.238,.302,.123),"4d5e58")
-        kit.tin((0,1.123,.224),(.184,.175,.019),"6c7b6a")
-        kit.tin((0,1.19,.238),(.130,.031,.015),graphite)
+        kit.tin((0,1.129,.154),(.239,.345,.138),"46514b")
+        kit.tin((0,1.145,.229),(.184,.194,.019),"697262")
+        kit.tin((0,1.214,.243),(.130,.033,.015),graphite)
         for n in range(6):
-            kit.tin((-.069+n*.027,1.117,.239),(.010,.058,.007),"424b45")
+            kit.tin((-.069+n*.027,1.139,.244),(.010,.067,.007),"424b45")
         for s in (-1,1):
-            kit.cord((s*.112,.966,.182),(s*.112,1.244,.182),.010,steel)
-        kit.cord((.082,1.235,.169),(.115,1.497,.193),.0048,graphite)
-        kit.orb((.115,1.497,.193),(.007,.008,.007),steel)
+            kit.cord((s*.112,.969,.189),(s*.112,1.278,.189),.010,steel)
+        kit.cord((.083,1.277,.176),(.129,1.555,.207),.007,graphite)
+        kit.orb((.129,1.555,.207),(.009,.009,.009),steel)
     else:
         strap(kit,[(.110,1.050,.163),(.118,1.246,.072),(.107,1.260,-.031),
             (.077,1.195,-.116),(-.057,1.023,-.125),(-.145,.93,-.057)],.017,"73624f")
@@ -1032,27 +1052,22 @@ def paint_grain():
         return np.asarray(Image.fromarray(noise).resize((256,256),Image.Resampling.BICUBIC))/255-.5
     weave=.5+.12*np.sin(x*np.pi/2)+.08*np.sin(y*np.pi/2)+.30*field(64)
     grain=.5+.46*field(96)+.15*rng.normal(0,.45,(256,256))
-    patina=.5+.58*field(8)+.23*field(24)+.10*field(64)
+    patina=.5+.74*field(8)+.28*field(24)+.12*field(64)
     channels=np.stack((weave,grain,patina),axis=-1)
     Image.fromarray(np.rint(np.clip(channels,0,1)*255).astype(np.uint8)).save(OUT.with_name("uniform_grain.png"))
 
 
 def tailor_jacket(p, pattern, build, guard, sleeve):
-    # The three issues share the same fabric, fasteners and shoulder pattern.
-    # Cut the lower panels to each wearer. The compact pattern stops at the
-    # hip; the tall version has a longer split over the seat. A broad back
-    # gets two expansion pleats lying either side of the shoulder blades.
     x,y,z=pattern.T
-    skirt=ease((1.002-y)/.321)*(1-sleeve)
-    if guard:
-        skirt*=.20
-    p[:,1]+=build.hem_lift*skirt
-    compactness=build.hem_lift/.090
-    p[:,0]*=1-.080*max(compactness,0)*skirt
-    p[:,2]*=1-.10*max(compactness,0)*skirt
     if not guard:
-        slit=ease((.766-y)/.085)*ease((z+.012)/.068)
-        p[:,1]+=.028*slit*np.exp(-(x/.020)**2)
+        split=ease((.785-y)/.094)*np.exp(-(x/.033)**2)*(1-sleeve)
+        if build==BUILDS[2]:
+            p[:,1]+=.086*split*ease((z+.014)/.075)
+        if build==BUILDS[1]:
+            p[:,1]+=.119*split*ease((np.abs(z)-.014)/.072)
+            shoulder=ease((y-1.10)/.124)*ease((np.abs(x)-.060)/.116)*(1-sleeve)
+            p[:,0]+=np.sign(x)*.019*shoulder
+            p[:,2]+=np.sign(z)*.009*shoulder
     back=ease((z-.040)/.055)*(1-sleeve)
     pleats=np.exp(-((np.abs(x)-.090+.16*(1.12-y))/.016)**2)
     p[:,2]+=build.back_pleat*pleats*back*np.exp(-((y-1.118)/.114)**2)
@@ -1107,6 +1122,10 @@ def write_model(build, occupancies):
             t = np.clip((-.125-p[:,2])/.080,0,1)
             held = fore_weight*t*t*(3-2*t)
         p = fitted(p, build, held)
+        if name=="FieldUniform" and build==BUILDS[1]:
+            sole=ease((.13-pattern[:,1])/.10)
+            p[:,0]*=1+.05*sole
+            p[:,2]*=1+.08*sole
         if name in ("CrewJacket","GuardJacket"):
             arms=np.isin(joints,[order.index("ArmL"),order.index("ArmR"),
                 order.index("ForeL"),order.index("ForeR")])
@@ -1117,10 +1136,14 @@ def write_model(build, occupancies):
                 # Taper the shell there so the shirt and pockets sit over it.
                 n_shell=len(groups["p"][0])
                 x,y,z=pattern[:n_shell].T
-                welt=ease((.724-y)/.010)
+                welt=ease((.828-y)/.019)
                 p[:n_shell,0]*=1-.04*welt
                 p[:n_shell,2]*=1-.05*welt
                 c[:n_shell]*=(1-.36*welt)[:,None]
+            if name=="CrewJacket" and build==BUILDS[2]:
+                # A dark waxed facing runs along Ivo's longer hem.
+                facing=ease((.790-pattern[:,1])/.094)*(1-sleeve)
+                c*=(1-.23*facing)[:,None]
         n = vertex_normals(p, indices.reshape(-1,3))
         paint_uv=np.column_stack(((p[:,0]+.39*p[:,2])*3.6,(p[:,1]+.55*p[:,2])*3.6))
         mask=np.ones(len(c))
@@ -1156,6 +1179,6 @@ def write_model(build, occupancies):
 if __name__=="__main__":
     paint_grain()
     write_atlas()
-    occupancies = voxel_surfaces()
-    for build in BUILDS:
-        write_model(build, occupancies)
+    for role, build in enumerate(BUILDS):
+        make_crew_jacket(role)
+        write_model(build, voxel_surfaces())

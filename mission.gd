@@ -9,30 +9,43 @@ const TILE := 1.6
 const JOG_SPEED := 2.9
 const RUN_ACCELERATION := 10.0
 const RUN_BRAKING := 8.5
-const ANGLE := Vector3(0.71, 1.01, 1.22)
+const CREW_PACE: Array[float] = [1.04, 0.90, 0.98]
+const OPENING_HEADINGS: Array[Vector3] = [
+	Vector3(0.05, 0, -1), Vector3(0.36, 0, -1), Vector3(-0.48, 0, -1),
+	Vector3(-0.20, 0, 1), Vector3(0.34, 0, 1), Vector3(-0.10, 0, 1),
+]
+const ANGLE := Vector3(0.76, 0.95, 1.34)
 const INVALID := Vector2i(-99, -99)
+const QUALITY_BALANCED := 0
+const QUALITY_PERFORMANCE := 1
+const QUALITY_NATIVE := 2
+const QUALITY_LABELS := ["720p cap", "540p cap", "Native"]
+const QUALITY_PREFERENCES := ["720p", "540p", "native"]
+const RESOLUTION_KEY := "battlefield_resolution"
 var battle := Battle.new()
 var depot := Depot.new()
 var hud := Hud.new()
 var overlay := Overlay.new()
 var camera := Camera3D.new()
+var sun: DirectionalLight3D
 var figures: Array = []
 var display_hp: Array[int] = []
 var gears: Array = [
-	{"head":0,"helmet":1,"pack":0,"color":1},
-	{"head":1,"helmet":0,"pack":1,"color":0},
-	{"head":2,"helmet":2,"pack":2,"color":2}
+	{"head":0,"helmet":0,"pack":0,"color":1},
+	{"head":1,"helmet":0,"pack":2,"color":0},
+	{"head":2,"helmet":2,"pack":1,"color":2}
 ]
 var selected := 0
 var locked := false
-var native_resolution := true
+var quality := QUALITY_NATIVE
 var focus := Vector3(10.4, 0.0, 7.1)
-var zoom_goal := 21.0
+var zoom_goal := 17.8
 var hover_panel := Battle.NO_EDGE
 var aim_panel_edge := Battle.NO_EDGE
 var hover_cell := INVALID
 var hover_unit := -1
 var aim_mode := ""
+var equipment_hover := ""
 var aim_target := -1
 var aim_cell := INVALID
 var aim_data := {}
@@ -80,8 +93,7 @@ func _ready() -> void:
 	var environment := WorldEnvironment.new()
 	environment.environment = afternoon.sky(Color("#39464a"))
 	add_child(environment)
-	var sun := afternoon.sun()
-	sun.shadow_enabled = true
+	sun = afternoon.sun()
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 74
 	add_child(sun)
@@ -106,13 +118,15 @@ func _ready() -> void:
 	hud.hostile_chosen.connect(_choose_list_target)
 	hud.turn_ended.connect(end_turn)
 	hud.action_requested.connect(_interface_action)
+	hud.equipment_hovered.connect(_equipment_hovered)
 	hud.gear_changed.connect(_change_gear)
 	add_child(sound_player)
 	sound_player.volume_db = -15
 	_prepare_sounds()
 	_prepare_tracer()
 	_update_camera()
-	_set_quality(native_resolution)
+	get_window().size_changed.connect(_resize_battlefield)
+	_set_quality(quality)
 	_refresh()
 	if check_mode:
 		var verifier = load("res://mission_check.gd").new()
@@ -124,11 +138,12 @@ func _spawn_figures() -> void:
 		var model := Figure.new()
 		model.name = u.name
 		model.character_id = u.id
+		model.battlefield_detail = true
 		add_child(model)
 		var kit: Dictionary = gears[u.id] if not u.hostile else {"head":u.id-3,"helmet":[1,2,1][u.id-3],"pack":u.id-3,"color":2}
 		model.configure(kit, u.hostile)
 		model.position = world_cell(u.cell)
-		model.face_direction(Vector3(0.25,0,-1) if not u.hostile else Vector3(-0.2,0,1))
+		model.face_direction(OPENING_HEADINGS[u.id])
 		_set_terrain_stance(model, u.cell)
 		model.footfall.connect(_sound.bind("step"))
 		figures.append(model)
@@ -137,7 +152,14 @@ func _spawn_figures() -> void:
 func _load_preferences() -> void:
 	if preferences.load("user://crew.cfg") != OK:
 		return
-	native_resolution = preferences.get_value("display", "native", true) != false
+	var saved_choice := QUALITY_PREFERENCES.find(preferences.get_value("display", RESOLUTION_KEY, ""))
+	if saved_choice >= 0:
+		quality = saved_choice
+	elif not preferences.has_section_key("display", RESOLUTION_KEY) and (
+		preferences.get_value("display", "battlefield_quality", QUALITY_NATIVE) == QUALITY_PERFORMANCE
+	):
+		# The legacy 540p value was opt-in. The legacy 720p value could have been the default.
+		quality = QUALITY_PERFORMANCE
 	for i in 3:
 		for k in gears[i]:
 			gears[i][k] = clampi(int(preferences.get_value("crew_%d" % i, k, gears[i][k])), 0, 2)
@@ -145,16 +167,32 @@ func _load_preferences() -> void:
 func _save_preferences() -> void:
 	if check_mode:
 		return
-	preferences.set_value("display", "native", native_resolution)
+	preferences.set_value("display", RESOLUTION_KEY, QUALITY_PREFERENCES[quality])
 	for i in 3:
 		for k in gears[i]:
 			preferences.set_value("crew_%d" % i, k, gears[i][k])
 	if preferences.save("user://crew.cfg") != OK:
 		_announce("Your outfit is active for this session. Settings could not be saved.")
 
-func _set_quality(native: bool) -> void:
-	native_resolution = native
-	get_viewport().scaling_3d_scale = 1.0 if native else 5.0 / 6.0
+static func battlefield_scale(window_pixels: Vector2i, quality_mode: int) -> float:
+	if quality_mode == QUALITY_NATIVE or window_pixels.x <= 0 or window_pixels.y <= 0:
+		return 1.0
+	var limit := Vector2(960, 540) if quality_mode == QUALITY_PERFORMANCE else Vector2(1280, 720)
+	return minf(1.0, minf(limit.x / window_pixels.x, limit.y / window_pixels.y))
+
+func battlefield_render_size() -> Vector2i:
+	var scaled := Vector2(get_window().size) * get_viewport().scaling_3d_scale
+	return Vector2i(scaled).clamp(Vector2i.ONE, Vector2i(16384, 16384))
+
+func _resize_battlefield() -> void:
+	get_viewport().scaling_3d_scale = battlefield_scale(get_window().size, quality)
+	if hud.modal_type == "menu":
+		hud.set_quality(QUALITY_LABELS[quality], battlefield_render_size())
+
+func _set_quality(value: int) -> void:
+	quality = value
+	sun.shadow_enabled = quality != QUALITY_PERFORMANCE
+	_resize_battlefield()
 
 func _set_terrain_stance(figure: Figure, cell: Vector2i) -> void:
 	var edge := Vector2i.ZERO
@@ -254,7 +292,7 @@ func _input(event: InputEvent) -> void:
 			elif aim_mode != "" and not locked:
 				_cancel_aim()
 			elif not locked and hud.modal_type == "":
-				hud.show_menu(native_resolution)
+				hud.show_menu(QUALITY_LABELS[quality], battlefield_render_size())
 			get_viewport().set_input_as_handled()
 			return
 		if hud.modal_type != "" or locked:
@@ -434,7 +472,7 @@ func _status() -> void:
 	elif u.ap == 2:
 		hud.set_status("Solid teal  ·  1 AP       Dashed amber  ·  2 AP       Hover a destination to see shots from that tile.")
 	else:
-		hud.set_status("Solid teal  ·  1 AP       Hover a tile to preview, or select a hostile to inspect a shot.")
+		hud.set_status("Solid amber  ·  last AP       Hover a tile to preview, or select a hostile to inspect a shot.")
 
 func _refresh() -> void:
 	hud.update_state(battle, display_hp, selected, locked)
@@ -467,6 +505,13 @@ func _cycle() -> void:
 			select_unit(next)
 			return
 
+func _equipment_hovered(command: String, hovering: bool) -> void:
+	if hovering:
+		equipment_hover = command
+	elif equipment_hover == command:
+		equipment_hover = ""
+	overlay.refresh_board()
+
 func _interface_action(action: String) -> void:
 	match action:
 		"commit", "confirm_move": _commit_aim()
@@ -483,14 +528,13 @@ func _interface_action(action: String) -> void:
 			_show_aim()
 		"menu":
 			_cancel_aim()
-			hud.show_menu(native_resolution)
+			hud.show_menu(QUALITY_LABELS[quality], battlefield_render_size())
 		"gear":
 			if not locked and battle.side == "player" and battle.units[selected].alive:
 				_cancel_aim()
 				hud.show_gear(battle.units[selected].full_name, gears[selected], selected)
 		"quality":
-			_set_quality(not native_resolution)
-			hud.set_quality(native_resolution)
+			_set_quality((quality + 1) % QUALITY_LABELS.size())
 			_save_preferences()
 		"confirm_restart": hud.confirm_restart()
 		"restart": get_tree().reload_current_scene()
@@ -706,7 +750,7 @@ func _animate_move(id: int, path: Array) -> void:
 		await get_tree().process_frame
 	f.face_direction(initial_heading)
 	var walking := path.size() == 1
-	var pace := 1.85 if walking else JOG_SPEED
+	var pace := (1.68 if walking else JOG_SPEED) * (CREW_PACE[id] if id < CREW_PACE.size() else 1.0)
 	f.begin_route(track, walking, dest_offset, dest_facing)
 	var distance := 0.0
 	var speed := 0.0

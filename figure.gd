@@ -21,6 +21,24 @@ const WALK_BODY := [Vector4(-.024,.009,-.012,-.065), Vector4(-.039,.006,-.025,-.
 const RUN_CARRY := [Vector4(.155,.10,.03,.12), Vector4(.085,.30,.13,.19),
 	Vector4(-.040,.18,.025,.14), Vector4(-.150,-.035,-.105,.095),
 	Vector4(-.185,.00,-.07,.105), Vector4(-.155,.10,.03,.12)]
+const VALE_ID := 1
+# Vale stays low as the boot takes his weight, then drives through the hip.
+const VALE_RUN_BODY := [Vector4(-.037,-.011,-.089,-.276), Vector4(-.103,-.029,-.144,-.332),
+	Vector4(-.071,-.052,-.133,-.415), Vector4(-.013,-.067,-.075,-.319),
+	Vector4(.027,-.029,-.058,-.251), Vector4(-.037,-.011,-.089,-.276)]
+const VALE_RUN_CARRY := [Vector4(.176,.09,-.042,.049), Vector4(.158,.16,-.016,.073),
+	Vector4(.052,.26,.055,.145), Vector4(-.108,.13,.074,.157),
+	Vector4(-.188,.024,-.002,.091), Vector4(-.176,.09,-.042,.049)]
+# Neutral upper-body attitudes and arm angles in order of the three body builds.
+const REST_BEARING: Array[Vector3] = [
+	Vector3(-.040, -.084, -.016), Vector3(-.062, .048, .021), Vector3(.013, -.129, -.029),
+]
+const LOW_READY_UPPER: Array[Vector3] = [
+	Vector3(-.045, -.028, .048), Vector3(-.075, .056, .060), Vector3(-.026, -.016, -.036),
+]
+const LOW_READY_FORE: Array[Vector3] = [
+	Vector3(-.449, -.031, -.035), Vector3(-.405, .041, -.070), Vector3(-.537, -.070, .028),
+]
 # Support samples include the thickness of the coat, head, boots and weapon.
 const FLOOR_CLEARANCES := {&"Hips": 0.115, &"Carrier": 0.085, &"Head": 0.113,
 	&"ShinL": 0.068, &"ShinR": 0.068, &"FootL": 0.085, &"FootR": 0.085,
@@ -32,14 +50,16 @@ const BODY_SCENES: Array[PackedScene] = [
 ]
 const UNIT_BUILDS := [0, 1, 2, 1, 2, 0]
 const PAINT: Shader = preload("res://art/miniature.gdshader")
-const COATS := [Color("#617976"), Color("#9e855f"), Color("#6e7c85")]
-const HOSTILE_COATS := [Color("#825e52"), Color("#715c51"), Color("#895e4c")]
-const ENAMELS := [Color("#aa825c"), Color("#68817a"), Color("#af9971")]
+const COATS := [Color("#747666"), Color("#8e5b48"), Color("#576d7a")]
+const HOSTILE_COATS := [Color("#535854"), Color("#5c574c"), Color("#50514c")]
+const ENAMELS := [Color("#a59d87"), Color("#ae8d6c"), Color("#9ba099")]
+const GUARD_ENAMEL := Color("#a96752")
 const EQUIPMENT := [&"Face0", &"Face1", &"Face2", &"Hair0", &"Hair1", &"Hair2",
 	&"HardShell", &"SoftCap", &"Pack0", &"Pack1", &"Pack2"]
 
 static var contact_mesh: PlaneMesh
 var character_id := 0
+var battlefield_detail := false
 var build_id: int:
 	get:
 		return UNIT_BUILDS[character_id]
@@ -78,6 +98,9 @@ var step_index := 0
 var push_off_time := 0.0
 var lead_sign := 1.0
 var turn_lean := 0.0
+var vale_gaze := 0.0
+var vale_idle := 0.0
+var previous_vale_idle := 0.0
 var stride_speed := 0.0
 var aim_target := false
 var aim_point := Vector3.ZERO
@@ -119,7 +142,7 @@ func configure(gear: Dictionary, hostile: bool) -> void:
 	var pack := clampi(int(gear.get("pack", 0)), 0, 2)
 	var color := clampi(int(gear.get("color", 0)), 0, 2)
 	paint.set_shader_parameter("coat", HOSTILE_COATS[color] if hostile else COATS[color])
-	paint.set_shader_parameter("enamel", Color("#aa9d88") if hostile else ENAMELS[color])
+	paint.set_shader_parameter("enamel", GUARD_ENAMEL if hostile else ENAMELS[color])
 	pieces[&"CrewJacket"].visible = not hostile
 	pieces[&"GuardJacket"].visible = hostile
 	for piece in EQUIPMENT:
@@ -155,6 +178,9 @@ func _build_rig() -> void:
 		var mesh := instance as MeshInstance3D
 		pieces[mesh.name] = mesh
 		mesh.material_override = paint
+		if battlefield_detail:
+			var fine_detail := mesh.name.begins_with("Face") or mesh.name.begins_with("Hair")
+			mesh.lod_bias = 0.28 if fine_detail else 0.65
 	if not contact_mesh:
 		var gradient := Gradient.new()
 		gradient.offsets = PackedFloat32Array([0.0, 0.35, 0.8, 1.0])
@@ -180,6 +206,7 @@ func _build_rig() -> void:
 	contact_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(contact_shadow)
 	time = float(get_instance_id() % 57) * 0.11
+	vale_idle = 1.0 if character_id == VALE_ID else 0.0
 	_pose()
 
 func face_direction(direction: Vector3) -> void:
@@ -249,6 +276,11 @@ func _place_steps(track: Curve3D, step_length: float) -> PackedFloat32Array:
 	# longer, while Ivo opens his longer stride after a measured first step.
 	if centers.size() > 2:
 		centers[1] *= [0.88, 1.04, 1.06][build_id]
+	if character_id == VALE_ID and not walking_route:
+		# Gather the first step and close with two shorter contacts.
+		centers[1] *= 0.92
+		for index in range(maxi(2, centers.size() - 3), centers.size() - 1):
+			centers[index] = lerpf(centers[index], length, 0.16)
 	return centers
 
 func advance_route(distance: float, speed_ratio: float) -> void:
@@ -453,6 +485,9 @@ func _process(delta: float) -> void:
 	impact = move_toward(impact, 0.0, delta * 4.3)
 	step_aside = minf(1.0, step_aside + delta * 2.2)
 	peek = peek.move_toward(peek_goal, delta * 1.25)
+	if character_id == VALE_ID:
+		var at_rest := not move_target and cover_tier == 0 and not aim_target and step_aside == 1.0
+		vale_idle = move_toward(vale_idle, float(at_rest) * (1.0 - walk), delta * 9.0)
 	if facing_set:
 		var feet_yaw := desired_yaw
 		if move_target:
@@ -462,6 +497,11 @@ func _process(delta: float) -> void:
 		var yaw_error := angle_difference(rotation.y, feet_yaw)
 		turn_lean = lerpf(turn_lean, clampf(yaw_error * walk, -0.30, 0.30), 1.0 - exp(-10.0 * delta))
 		rotation.y = lerp_angle(rotation.y, feet_yaw, 1.0 - exp(-15.0 * delta))
+		if character_id == VALE_ID:
+			var look := 0.0
+			if move_target and not walking_route:
+				look = clampf(angle_difference(rotation.y, feet_yaw), -0.55, 0.55)
+			vale_gaze = lerpf(vale_gaze, look, 1.0 - exp(-24.0 * delta))
 		var twist := angle_difference(rotation.y, desired_yaw) if aim_target and not jamb_heading.is_zero_approx() else 0.0
 		upper_turn = lerp_angle(upper_turn, twist, 1.0 - exp(-19.0 * delta))
 	var offset := step_origin.lerp(stance_offset, smoothstep(0.0, 1.0, step_aside)) if step_aside < 1.0 else stance_offset
@@ -484,13 +524,17 @@ func _cycle_sample(keys: Array, phase: float) -> Vector4:
 func _pose() -> void:
 	var low := smoothstep(0.0, 1.0, crouch)
 	var brace := smoothstep(0.0, 1.0, aim)
+	var vale_run := character_id == VALE_ID and not walking_route
 	var full_run := 0.0 if walking_route else smoothstep(0.47, 0.93, walk)
 	var beats := gait * 2.0 + (0.56 if walking_route else 0.38)
 	var phase := fposmod(beats, 1.0)
 	var side := lead_sign if floori(beats) % 2 == 1 else -lead_sign
 	var cross_step := side * cos(PI * phase)
-	var body := _cycle_sample(WALK_BODY, phase).lerp(_cycle_sample(RUN_BODY, phase), full_run)
+	var run := _cycle_sample(VALE_RUN_BODY if vale_run else RUN_BODY, phase)
+	var body := _cycle_sample(WALK_BODY, phase).lerp(run, full_run)
 	var carry := _cycle_sample(RUN_CARRY, phase)
+	if vale_run and full_run > 0.0:
+		carry = carry.lerp(_cycle_sample(VALE_RUN_CARRY, phase), full_run)
 	var gather := 0.0
 	var brake := 0.0
 	if move_target:
@@ -499,23 +543,24 @@ func _pose() -> void:
 		brake = (1.0 - smoothstep(0.08, 1.68, remaining)) * smoothstep(0.0, 0.33, remaining)
 	var local_peek := global_basis.inverse() * peek
 	var weight := 1.14 if build_id == 1 else (0.94 if build_id == 0 else 1.0)
-	var pelvis := Quaternion.from_euler(Vector3(body.z * walk - gather * .075, -cross_step * walk * .105,
+	var pelvis := Quaternion.from_euler(Vector3(body.z * walk - gather * (.115 if vale_run else .075), -cross_step * walk * .105,
 		cross_step * walk * .050))
 	var shifting := not peek.is_zero_approx() or not is_zero_approx(last_peek_length)
-	if move_target or previous_walk != walk or previous_crouch != crouch or shifting or step_aside < 1.0 or was_stepping:
+	if move_target or previous_walk != walk or previous_crouch != crouch or previous_vale_idle != vale_idle or shifting or step_aside < 1.0 or was_stepping:
 		var left_landed := left_leg.place_foot(rig, route_distance, low, move_target)
 		var right_landed := right_leg.place_foot(rig, route_distance, low, move_target)
 		if step_aside < 1.0 and not move_target:
 			left_leg.shift_step(rig, step_feet[0], clampf(step_aside * 2.0, 0.0, 1.0), model.global_position, global_position + stance_offset)
 			right_leg.shift_step(rig, step_feet[1], clampf(step_aside * 2.0 - 1.0, 0.0, 1.0), model.global_position, global_position + stance_offset)
-		var hips_shift := Vector3(0.044, 0.0, -0.012)
+		var hips_shift := Vector3(0.044, 0.0, -0.012) + vale_idle * Vector3(.027, 0.0, -.026)
 		hips_shift.y = right_leg.hip_height_limit(hips_shift, Quaternion.IDENTITY, deg_to_rad(15.0), right_leg.standing_ankle())
 		hips_shift = hips_shift.lerp(left_leg.kneeling_hips_shift(), low)
 		if move_target:
-			hips_shift.x = lerpf(hips_shift.x, side * sin(PI * phase) * .040, walk)
-			hips_shift.y += body.x * weight * walk - brake * .045
+			var transfer := .054 if vale_run else .040
+			hips_shift.x = lerpf(hips_shift.x, side * sin(PI * phase) * transfer, walk)
+			hips_shift.y += body.x * weight * walk - brake * (.064 if vale_run else .045)
 			hips_shift.z += body.y * walk + brake * .043
-			hips_shift += gather * Vector3(-lead_sign * .031, -.037, -.026)
+			hips_shift += gather * Vector3(-lead_sign * (.052 if vale_run else .031), -.037, -.026)
 		hips_shift += local_peek * .30
 		if move_target or shifting or step_aside < 1.0:
 			for leg: Leg in [left_leg, right_leg]:
@@ -528,17 +573,28 @@ func _pose() -> void:
 			footfall.emit()
 		previous_walk = walk
 		previous_crouch = crouch
+		previous_vale_idle = vale_idle
 		last_peek_length = peek.length_squared()
 		was_stepping = step_aside < 1.0
 
 	# The waist follows the landing pelvis. The shoulder girdle arrives later;
 	# the forearms let the carried equipment settle against the ribs on impact.
 	var bearing := .92 if build_id == 2 else (1.07 if build_id == 0 else 1.0)
-	var pitch := -.023 - low * .04 + body.w * walk * bearing - gather * .19 + brake * .17
-	var twist := carry.x * side * walk * lerpf(.60,1.12,full_run)
-	var chest_yaw := sight_yaw * brace + twist + (cover_turn - .07 * low) * (1.0 - brace) + upper_turn
-	var roll := -cross_step * walk * .048 - turn_lean * .70
-	var breath := sin(time * 2.0) * .010 * (1.0 - .85 * walk) * (1.0 - .8 * brace)
+	var settled := (1.0 - walk) * (1.0 - brace) * (1.0 - low)
+	var attitude := REST_BEARING[build_id] * settled if character_id < 3 else Vector3.ZERO
+	var pitch := -.023 - low * .04 + body.w * walk * bearing - gather * .19 + brake * .17 + attitude.x
+	var twist := carry.x * side * walk * lerpf(.48,.85,full_run)
+	var chest_yaw := sight_yaw * brace + twist + (cover_turn - .07 * low) * (1.0 - brace) + upper_turn + attitude.y
+	var roll := -cross_step * walk * .034 - turn_lean * .62 + attitude.z
+	# Let the torso counterbalance the weight on the forward boot.
+	chest_yaw += .18 * vale_idle
+	pitch += .045 * vale_idle
+	roll += .043 * vale_idle
+	if vale_run:
+		pitch += -gather * .12 + brake * .10
+		roll -= turn_lean * walk * .35
+	var breath := sin(time * 1.76 + character_id) * .006 * (1.0 - .85 * walk) * (1.0 - .8 * brace)
+	var glance := sin(time * .69 + character_id * 1.73) * .042 * settled
 	var mid := Quaternion.from_euler(Vector3(pitch * .48 + local_peek.z * .97, chest_yaw * .42,
 		roll * .46 - local_peek.x * .97))
 	rig.set_bone_pose_rotation(bones[&"Spine"], mid)
@@ -547,14 +603,16 @@ func _pose() -> void:
 		pitch * .52 + breath + recoil * .085 + impact * .14 + local_peek.z * .33,
 		chest_yaw * .58, roll * .54 + impact * .08 - local_peek.x * .33)))
 	rig.set_bone_pose_rotation(bones[&"Head"], Quaternion.from_euler(Vector3(
-		(-pitch * .55 + carry.w * full_run * .32) - brace * .045,
-		-(chest_yaw - upper_turn) * .72, -roll * .62 + local_peek.x * .65 - impact * .08)))
+		(-pitch * lerpf(.55, .90, vale_idle) + carry.w * full_run * .32) - brace * .045,
+		-(chest_yaw - upper_turn) * .72 + vale_gaze * walk * (1.0 - brace) + glance,
+		-roll * lerpf(.62, .98, vale_idle) + local_peek.x * .65 - impact * .08)))
 	var collar_lift := (carry.y - .10) * walk * .32 * weight
 	for n in 2:
 		var d := -1.0 if n == 0 else 1.0
 		var clavicle: StringName = &"ClavicleL" if n == 0 else &"ClavicleR"
+		var shoulder_drop := .045 * vale_idle if n == 1 else 0.0
 		rig.set_bone_pose_rotation(bones[clavicle], Quaternion.from_euler(Vector3(-.09 * walk,
-			d * (.06 * brace + .08 * walk) + twist * .29, d * (collar_lift + .018 * brace))))
+			d * (.06 * brace + .08 * walk) + twist * .29, d * (collar_lift + .018 * brace) - shoulder_drop)))
 	_pose_carry(brace, carry, twist, full_run)
 	if line_source.is_finite() and brace > 0.001:
 		# Keep the actual barrel on the vertical plane through the aperture.
@@ -573,9 +631,15 @@ func _pose() -> void:
 			_pose_carry(brace, carry, twist, full_run)
 
 func _pose_carry(brace: float, carry: Vector4, twist: float, full_run: float) -> void:
-	var shoulder_pitch := lerpf(.055 + walk * (carry.y * (.55 + full_run * .65) - .05), .53, brace)
-	var arm := Quaternion.from_euler(Vector3(shoulder_pitch + recoil * .11, -twist * .26, -.095 * walk))
-	var fore := Quaternion.from_euler(Vector3(lerpf(-.26 + walk * (carry.z + .10), -.62, brace), .075 * walk, .07 * walk))
+	var relaxed := vale_idle * (1.0 - brace)
+	var upper_carry := LOW_READY_UPPER[build_id]
+	var lower_carry := LOW_READY_FORE[build_id]
+	upper_carry += Vector3(walk * (carry.y * (.38 + full_run * .42) - .036), -twist * .18, -.064 * walk)
+	lower_carry += Vector3(crouch * .104 + walk * (carry.z + .085), .047 * walk, .052 * walk)
+	var aim_upper := Vector3(.53 + recoil * .11, -twist * .26, -.095 * walk)
+	var aim_lower := Vector3(-.62, .075 * walk, .07 * walk)
+	var arm := Quaternion.from_euler(upper_carry.lerp(aim_upper, brace) + Vector3(0, 0, .07 * relaxed))
+	var fore := Quaternion.from_euler(lower_carry.lerp(aim_lower, brace) + Vector3(-.05 * relaxed, 0, .025 * relaxed))
 	var right_parent := rig.get_bone_global_pose(bones[&"ClavicleR"])
 	var left_parent := rig.get_bone_global_pose(bones[&"ClavicleL"])
 	var upper: Vector3 = rest[&"ForeR"] - rest[&"ArmR"]

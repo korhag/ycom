@@ -2,12 +2,18 @@ extends Node
 ## Opt-in acceptance check for desktop exports: Switchyard -- --check-mission
 
 const FRAME_BUDGET_MS := 1000.0 / 60.0
+const BENCHMARK_SIZE := Vector2i(1280, 720)
+const BENCHMARK_P95_MS := 16.7
+const BENCHMARK_P99_MS := 25.0
+const BENCHMARK_MIN_FRAMES := 30
 const RESTART_CHECK := &"depot_acceptance_restart"
 var mission
 var failures := 0
 var checks := 0
 var headless := false
 var capture_dir := ""
+var benchmark_pixels := Vector2i.ZERO
+var benchmark_passed := true
 var phase := ""
 var previous_tick := 0
 var samples := {"pan": [], "movement": [], "combat": [], "blast_pan": []}
@@ -25,26 +31,39 @@ func run(game: Node) -> void:
 		# Fixed-FPS tests advance faster than the dummy audio mixer can drain.
 		for cue in mission.sfx:
 			mission.sfx[cue] = null
+	var args := OS.get_cmdline_user_args()
+	if not headless and ("--benchmark-720p" in args or "--benchmark-540p" in args):
+		var performance := "--benchmark-540p" in args
+		benchmark_pixels = Vector2i(960, 540) if performance else BENCHMARK_SIZE
+		mission._set_quality(mission.QUALITY_PERFORMANCE if performance else mission.QUALITY_BALANCED)
+	for arg in args:
+		if arg.begins_with("--capture-dir="):
+			capture_dir = arg.trim_prefix("--capture-dir=")
 	if get_tree().has_meta(RESTART_CHECK):
-		checks = get_tree().get_meta(RESTART_CHECK)
+		var previous: Dictionary = get_tree().get_meta(RESTART_CHECK)
+		checks = previous.checks
+		benchmark_passed = previous.benchmark_passed
 		get_tree().remove_meta(RESTART_CHECK)
 		await _inspect_restart()
 		if failures == 0:
 			await preload("res://doorway_check.gd").new().run(self, mission)
 		_finish(false)
 		return
-	var args := OS.get_cmdline_user_args()
-	for arg in args:
-		if arg.begins_with("--capture-dir="):
-			capture_dir = arg.trim_prefix("--capture-dir=")
+	if benchmark_pixels != Vector2i.ZERO:
+		if get_window().mode != Window.MODE_WINDOWED:
+			get_window().mode = Window.MODE_WINDOWED
+			await get_tree().process_frame
+		if get_window().size != BENCHMARK_SIZE:
+			get_window().size = BENCHMARK_SIZE
 	if not capture_dir.is_empty() and not headless:
 		if not _check(capture_dir.is_absolute_path() and DirAccess.make_dir_recursive_absolute(capture_dir) == OK, "capture directory is writable"):
 			_finish()
 			return
-	await get_tree().create_timer(0.5).timeout
+	await get_tree().create_timer(0.5 if benchmark_pixels == Vector2i.ZERO else 2.0).timeout
 	_check(mission.battle.side == "player" and mission.figures.size() == 6, "six figures joined a new player turn")
 	_check(mission.selected == 0, "Mira is selected when the mission opens")
 	_check_squad_loadout(1)
+	await _inspect_equipment_ranges()
 	for unit in mission.battle.units:
 		var figure = mission.figures[unit.id]
 		if not _check(figure.bones.has_all([&"FootL", &"FootR", &"Stock", &"Muzzle", &"PalmL", &"Foregrip", &"Carrier"]),
@@ -54,6 +73,11 @@ func run(game: Node) -> void:
 		_check(figure.pieces.has_all([&"CrewJacket", &"GuardJacket"]) and
 			figure.pieces[&"GuardJacket"].visible == unit.hostile and figure.pieces[&"CrewJacket"].visible != unit.hostile,
 			"%s wears the correct jacket for their side" % figure.name)
+		if not unit.hostile:
+			var stock := _bone_point(figure, &"Stock")
+			var carry_direction := stock.direction_to(figure.muzzle_position())
+			_check(carry_direction.y < -0.17 and carry_direction.y > -0.81,
+				"%s carries the carbine down before aiming" % figure.name)
 		_check_stance(figure, _cover_tier(unit.cell))
 	_check_builds()
 	var sentry = mission.figures[3]
@@ -94,7 +118,7 @@ func _play_again() -> void:
 	# The new scene creates a fresh verifier. Carry the completed checks across
 	# the reload and start the restart leg instead of replaying the entire run.
 	var tree := get_tree()
-	tree.set_meta(RESTART_CHECK, checks)
+	tree.set_meta(RESTART_CHECK, {"checks": checks, "benchmark_passed": benchmark_passed})
 	_button(play_again)
 	if is_inside_tree():
 		tree.remove_meta(RESTART_CHECK)
@@ -139,6 +163,12 @@ func _inspect_restart() -> void:
 	for cell: Vector2i in [drum, Vector2i(7, 5)]:
 		var piece = mission.depot.pieces[cell]
 		_check(not battle.blocks.has(cell) and piece.broken and piece.node.mesh == piece.rubble, "confirmed drum shot destroys " + str(cell))
+	_motion(_tile_screen(Vector2i(9, 8)))
+	var ground = mission.overlay.ground
+	_check(_mesh_has_color(ground.range_mesh.mesh, ground.FAR) and not _mesh_has_color(ground.range_mesh.mesh, ground.NEAR),
+		"the remaining action's movement boundary is yellow")
+	_check(_mesh_has_color(ground.preview_mesh.mesh, ground.FAR), "the remaining action's route is yellow")
+	await _capture("last-ap-movement")
 	await _move_to(Vector2i(9, 8))
 	_check_squad_loadout(1)
 	_check(mission.hud.card_ap[2].text == "0/2 AP" and mission.hud.grenade_button.disabled,
@@ -227,6 +257,46 @@ func _button(button: Button) -> void:
 	_click(button.get_global_transform_with_canvas() * (button.size * 0.5))
 
 
+func _mesh_has_color(mesh: Mesh, color: Color) -> bool:
+	if mesh == null:
+		return false
+	var colors: PackedColorArray = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	for actual: Color in colors:
+		if actual.is_equal_approx(color):
+			return true
+	return false
+
+
+func _inspect_equipment_ranges() -> void:
+	var hud = mission.hud
+	var ground = mission.overlay.ground
+	var initial_rng: int = mission.battle.rng.state
+	var initial_ap: int = mission.battle.units[0].ap
+	_motion(hud.grenade_button.get_global_transform_with_canvas() * (hud.grenade_button.size * 0.5))
+	await get_tree().process_frame
+	_check(not ground.equipment_range_mesh.visible, "an unavailable grenade has no hover range")
+	_motion(hud.carbine_button.get_global_transform_with_canvas() * (hud.carbine_button.size * 0.5))
+	await get_tree().process_frame
+	var ring: MeshInstance3D = ground.equipment_range_mesh
+	_check(ring.visible and ring.mesh != null and is_equal_approx(ring.mesh.get_aabb().size.x, mission.battle.SHOT_RANGE * mission.TILE * 2),
+		"hovering the carbine shows its circular range")
+	await _capture("carbine-range")
+	_motion(_tile_screen(Vector2i(0, 0)))
+	await get_tree().process_frame
+	_check(not ring.visible, "leaving the equipment slot hides the range")
+	_key(KEY_3)
+	await get_tree().process_frame
+	_motion(hud.grenade_button.get_global_transform_with_canvas() * (hud.grenade_button.size * 0.5))
+	await get_tree().process_frame
+	_check(ring.visible and ring.mesh != null and is_equal_approx(ring.mesh.get_aabb().size.x, mission.battle.GRENADE_RANGE * mission.TILE * 2),
+		"hovering the carried grenade shows its circular throw range")
+	await _capture("grenade-range")
+	_check(mission.aim_mode.is_empty() and mission.battle.units[0].ap == initial_ap and mission.battle.rng.state == initial_rng,
+		"equipment hover does not select an action or spend resources")
+	_motion(_tile_screen(Vector2i(0, 0)))
+	_key(KEY_1)
+
+
 func _key(code: Key) -> void:
 	for down in [true, false]:
 		var event := InputEventKey.new()
@@ -297,6 +367,12 @@ func _inspect_outfit() -> void:
 			var icon := group.get_child(0) as TextureRect
 			_check(card_bounds.encloses(group.get_global_rect()) and icon.texture != null and icon.mouse_filter == Control.MOUSE_FILTER_IGNORE,
 				"the card contains a non-intercepting equipment icon for " + unit.name)
+	if not headless and not capture_dir.is_empty():
+		for slot in 3:
+			_button(hud.cards[slot])
+			_button(hud.gear_button)
+			await _capture(["mira-outfit", "vale-outfit", "ivo-outfit"][slot])
+			_key(KEY_ESCAPE)
 	var grenade_icon: TextureRect = hud.card_grenade_counts[2].get_parent().get_child(0)
 	_click(grenade_icon.get_global_rect().get_center())
 	_check(mission.selected == 2 and mission.aim_mode.is_empty(), "the grenade icon on Ivo's card selects Ivo")
@@ -329,17 +405,39 @@ func _inspect_outfit() -> void:
 
 
 func _inspect_quality(use_900p: bool) -> void:
+	var initial: int = mission.quality
+	if benchmark_pixels == Vector2i.ZERO:
+		_check(initial == mission.QUALITY_NATIVE and mission.battlefield_render_size() == get_window().size
+			and is_equal_approx(get_viewport().scaling_3d_scale, 1.0), "fresh mission starts at the full window resolution")
+	_check(is_equal_approx(mission.battlefield_scale(Vector2i(1920, 1080), mission.QUALITY_BALANCED), 2.0 / 3.0),
+		"720p quality caps a 1080p window")
+	_check(is_equal_approx(mission.battlefield_scale(Vector2i(3440, 1440), mission.QUALITY_BALANCED), 1280.0 / 3440.0),
+		"720p quality respects the width cap on ultrawide monitors")
+	_check(is_equal_approx(mission.battlefield_scale(Vector2i(800, 450), mission.QUALITY_PERFORMANCE), 1.0),
+		"quality presets render smaller windows at native resolution")
+	mission._set_quality(mission.QUALITY_BALANCED)
 	_key(KEY_ESCAPE)
 	if not _check(mission.hud.modal_type == "menu", "Escape opens operations menu"):
 		return
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_button(mission.hud.quality_button)
-	_check(not mission.native_resolution and is_equal_approx(get_viewport().scaling_3d_scale, 5.0 / 6.0), "reduced battlefield scale")
+	_check(mission.quality == mission.QUALITY_PERFORMANCE and not mission.sun.shadow_enabled
+		and is_equal_approx(get_viewport().scaling_3d_scale, mission.battlefield_scale(get_window().size, mission.QUALITY_PERFORMANCE)),
+		"540p preset applies the battlefield cap and disables real-time shadows")
 	_button(mission.hud.quality_button)
-	_check(mission.native_resolution and is_equal_approx(get_viewport().scaling_3d_scale, 1.0), "native battlefield scale")
-	if use_900p:
-		_button(mission.hud.quality_button)
+	_check(mission.quality == mission.QUALITY_NATIVE and mission.sun.shadow_enabled
+		and is_equal_approx(get_viewport().scaling_3d_scale, 1.0), "native battlefield scale")
+	var pixels := get_window().size
+	_check("Native (%d × %d)" % [pixels.x, pixels.y] in mission.hud.quality_button.text,
+		"the resolution menu shows the native render dimensions")
+	_button(mission.hud.quality_button)
+	_check(mission.quality == mission.QUALITY_BALANCED and mission.sun.shadow_enabled
+		and is_equal_approx(get_viewport().scaling_3d_scale, mission.battlefield_scale(get_window().size, mission.QUALITY_BALANCED)),
+		"720p preset restores the battlefield cap and real-time shadows")
+	mission._set_quality(initial)
+	if use_900p and benchmark_pixels == Vector2i.ZERO:
+		get_viewport().scaling_3d_scale = 5.0 / 6.0
 	_key(KEY_ESCAPE)
 	await get_tree().process_frame
 
@@ -368,11 +466,13 @@ func _exercise_camera() -> void:
 	_mouse(center, MOUSE_BUTTON_MIDDLE, true)
 	_begin_phase("pan")
 	var reached_new_focus := false
-	for frame in range(96):
-		var delta := Vector2(2, 0.5) if frame < 48 else Vector2(-2, -0.5)
+	var half_pass := 48 if benchmark_pixels == Vector2i.ZERO else 120
+	var drag_step := Vector2(96, 24) / float(half_pass)
+	for frame in range(half_pass * 2):
+		var delta := drag_step if frame < half_pass else -drag_step
 		_motion(center, delta)
 		await get_tree().process_frame
-		if frame == 47:
+		if frame == half_pass - 1:
 			reached_new_focus = original_focus.distance_to(mission.focus) > 0.2
 	_end_phase()
 	_mouse(center, MOUSE_BUTTON_MIDDLE, false)
@@ -628,12 +728,15 @@ func _breach_workshop() -> void:
 		"confirm updates the thrower's AP and inventory before the visible blast")
 	_mouse(center, MOUSE_BUTTON_MIDDLE, true)
 	var frame := 0
+	var elapsed := 0.0
 	var panned_at_impact := false
 	var deadline := Time.get_ticks_msec() + 5000
 	while mission.locked and Time.get_ticks_msec() < deadline:
-		_motion(center, Vector2(1.4, 0.3))
+		var drag := Vector2(84, 18) * get_process_delta_time()
+		_motion(center, drag if fmod(elapsed, 1.0) < 0.5 else -drag)
 		await get_tree().process_frame
 		frame += 1
+		elapsed += get_process_delta_time()
 		maximum_drift = maxf(maximum_drift, planted_boot.distance_to(_bone_point(vale, &"FootR")))
 		var rear_knee_height: float = _bone_point(vale, &"ShinL").y - vale.global_position.y
 		if vale.crouch > 0.1 and vale.crouch < 0.9 and rear_knee_height > 0.09:
@@ -662,6 +765,8 @@ func _breach_workshop() -> void:
 		"Vale rises from the destroyed drums with the front boot planted (%.1f mm drift)" % (1000.0 * maximum_drift))
 	_check_stance(vale, 0)
 	_check(battle.shot_info(2, 4).legal, "Ivo gains a line of sight on the Warden")
+	mission.focus = old_focus
+	mission._update_camera()
 	_motion(_tile_screen(observation_tile))
 	_check(mission.hover_cell == observation_tile and mission.move_shots == battle.shots_from_tile(2, observation_tile) and "Warden" in mission.hud.move_odds.text,
 		"revisiting the same tile after the breach displays the newly visible guard")
@@ -1042,11 +1147,12 @@ func _stats(frames: Array) -> Dictionary:
 
 func _report_frame_times() -> void:
 	var window_pixels := get_window().size
+	var battlefield_pixels: Vector2i = mission.battlefield_render_size()
 	var display := {
 		"os": OS.get_name(), "display": DisplayServer.get_name(),
 		"screen_pixels": str(DisplayServer.screen_get_size(get_window().current_screen)),
 		"window_pixels": str(window_pixels), "scale_3d": get_viewport().scaling_3d_scale,
-		"battlefield_pixels": str(Vector2i(Vector2(window_pixels) * get_viewport().scaling_3d_scale)),
+		"battlefield_pixels": str(battlefield_pixels),
 		"adapter": RenderingServer.get_video_adapter_name(), "renderer": RenderingServer.get_current_rendering_method(),
 		"window_unfocused_during_samples": was_unfocused,
 	}
@@ -1056,6 +1162,29 @@ func _report_frame_times() -> void:
 		display[category] = _stats(samples[category])
 	display["all"] = _stats(all)
 	print("MISSION FRAME TIMES ", JSON.stringify(display))
+	if benchmark_pixels != Vector2i.ZERO:
+		var issues := PackedStringArray()
+		if window_pixels != BENCHMARK_SIZE or battlefield_pixels != benchmark_pixels:
+			issues.append("unexpected window or battlefield resolution")
+		if was_unfocused:
+			issues.append("window lost focus during sampling")
+		if Engine.max_fps != 0 or DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED:
+			issues.append("benchmark requires uncapped FPS and disabled VSync")
+		for category in samples:
+			if samples[category].size() < BENCHMARK_MIN_FRAMES:
+				issues.append("%s has fewer than %d samples" % [category, BENCHMARK_MIN_FRAMES])
+		var slow_phases := PackedStringArray()
+		if issues.is_empty():
+			for category in samples:
+				var metrics: Dictionary = display[category]
+				if metrics.p95_ms > BENCHMARK_P95_MS or metrics.p99_ms > BENCHMARK_P99_MS:
+					slow_phases.append(category)
+		benchmark_passed = issues.is_empty() and slow_phases.is_empty()
+		print("MISSION BENCHMARK ", JSON.stringify({
+			"status": "pass" if benchmark_passed else ("fail" if issues.is_empty() else "invalid"),
+			"issues": issues, "slow_phases": slow_phases,
+			"target_p95_ms": BENCHMARK_P95_MS, "target_p99_ms": BENCHMARK_P99_MS,
+		}))
 
 func _finish(report_frames := true) -> void:
 	if headless:
@@ -1063,4 +1192,4 @@ func _finish(report_frames := true) -> void:
 	elif report_frames:
 		_report_frame_times()
 	print("MISSION CHECK: %d passed, %d failed" % [checks - failures, failures])
-	get_tree().quit(0 if failures == 0 else 1)
+	get_tree().quit(0 if failures == 0 and benchmark_passed else 1)

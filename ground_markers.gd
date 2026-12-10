@@ -11,12 +11,14 @@ const FLOOR := 0.041
 
 var range_mesh := MeshInstance3D.new()
 var preview_mesh := MeshInstance3D.new()
+var equipment_range_mesh := MeshInstance3D.new()
 var rings: Array[MeshInstance3D] = []
 var active_ring: ArrayMesh
 var danger_ring: ArrayMesh
 var material := StandardMaterial3D.new()
 var last_range: Array = []
 var last_preview: Array = []
+var last_equipment_range: Array = []
 
 class InkBatch:
 	var vertices := PackedVector3Array()
@@ -68,8 +70,10 @@ func _ready() -> void:
 	material.render_priority = 3
 	range_mesh.name = "MovementBoundaries"
 	preview_mesh.name = "RouteCoverAndBlast"
+	equipment_range_mesh.name = "EquipmentRange"
 	_add_marker(range_mesh)
 	_add_marker(preview_mesh)
+	_add_marker(equipment_range_mesh)
 	var selected := InkBatch.new()
 	selected.ring(UP * FLOOR, 0.60, 0.076, Color(INK, 0.80))
 	selected.ring(UP * FLOOR, 0.584, 0.036, AIM)
@@ -86,16 +90,17 @@ func _add_marker(marker: MeshInstance3D) -> void:
 
 func update_board(mission: Node3D, choosing: bool, blast: Dictionary) -> void:
 	var origin: Vector2i = mission.battle.units[mission.selected].cell
+	_update_equipment_range(mission, choosing, origin)
 	var movement: bool = choosing and mission.aim_mode in ["", "move"]
 	range_mesh.visible = movement and not mission.move_costs.is_empty()
 	if range_mesh.visible:
-		var key := [origin, mission.move_costs.hash()]
+		var key := [origin, mission.battle.units[mission.selected].ap, mission.move_costs.hash()]
 		if key != last_range:
 			last_range = key
 			range_mesh.mesh = _make_range(mission, origin)
 	preview_mesh.visible = choosing
 	if choosing:
-		var key := [origin, movement, mission.route.hash(), blast.hash(), mission.battle.blocks.hash(), mission.battle.wall_edges.hash()]
+		var key := [origin, movement, mission.battle.units[mission.selected].ap, mission.route.hash(), blast.hash(), mission.battle.blocks.hash(), mission.battle.wall_edges.hash()]
 		if key != last_preview:
 			last_preview = key
 			preview_mesh.mesh = _make_preview(mission, origin, movement, blast)
@@ -114,8 +119,29 @@ func update_board(mission: Node3D, choosing: bool, blast: Dictionary) -> void:
 			ring.mesh = danger_ring if at_risk else active_ring
 			ring.position = mission.figures[id].position
 
+func _update_equipment_range(mission: Node3D, choosing: bool, origin: Vector2i) -> void:
+	var item: String = mission.equipment_hover
+	var distance := 0
+	if choosing and item == "carbine" and not mission.hud.carbine_button.disabled:
+		distance = mission.battle.SHOT_RANGE
+	elif choosing and item == "grenade" and not mission.hud.grenade_button.disabled:
+		distance = mission.battle.GRENADE_RANGE
+	equipment_range_mesh.visible = distance > 0
+	if distance == 0:
+		return
+	var key := [origin, distance]
+	if key != last_equipment_range:
+		last_equipment_range = key
+		var ink := InkBatch.new()
+		var center: Vector3 = mission.world_cell(origin) + UP * FLOOR
+		var radius: float = distance * mission.TILE
+		ink.ring(center, radius, 0.14, Color(INK, 0.90))
+		ink.ring(center, radius - 0.035, 0.07, AIM)
+		equipment_range_mesh.mesh = ink.mesh()
+
 func _make_range(mission: Node3D, origin: Vector2i) -> ArrayMesh:
 	var ink := InkBatch.new()
+	var near_color := FAR if mission.battle.units[mission.selected].ap == 1 else NEAR
 	var costs: Dictionary = mission.move_costs.duplicate()
 	costs[origin] = 1
 	for cell: Vector2i in costs:
@@ -132,7 +158,7 @@ func _make_range(mission: Node3D, origin: Vector2i) -> ArrayMesh:
 			var last: Vector3 = edge + along * mission.TILE * 0.5
 			if cost == 1:
 				ink.line(first, last, 0.116, Color(INK, 0.88))
-				ink.line(first, last, 0.068, NEAR)
+				ink.line(first, last, 0.068, near_color)
 			else:
 				for dash in 3:
 					var a := first.lerp(last, (dash + 0.08) / 3.0)
@@ -143,6 +169,7 @@ func _make_range(mission: Node3D, origin: Vector2i) -> ArrayMesh:
 
 func _make_preview(mission: Node3D, origin: Vector2i, movement: bool, blast: Dictionary) -> ArrayMesh:
 	var ink := InkBatch.new()
+	var near_color := FAR if mission.battle.units[mission.selected].ap == 1 else NEAR
 	if not blast.is_empty():
 		_draw_blast(ink, mission, blast)
 	_draw_cover(ink, mission, origin)
@@ -152,14 +179,14 @@ func _make_preview(mission: Node3D, origin: Vector2i, movement: bool, blast: Dic
 		var steps_per_action: int = mission.battle.MOVE_STEPS
 		for index in mission.route.size():
 			var next: Vector3 = mission.world_cell(mission.route[index]) + UP * FLOOR
-			var color := NEAR if index < steps_per_action else FAR
+			var color := near_color if index < steps_per_action else FAR
 			ink.line(previous, next, 0.146, INK)
 			ink.line(previous, next, 0.085, color)
 			if index + 1 == steps_per_action and mission.route.size() > steps_per_action:
 				ink.ring(next, 0.17, 0.062, FAR)
 			previous = next
 		var destination: Vector2i = mission.route.back()
-		var tint := NEAR if mission.route.size() <= steps_per_action else FAR
+		var tint := near_color if mission.route.size() <= steps_per_action else FAR
 		for direction: Vector2i in mission.battle.DIRECTIONS:
 			var axis := Vector3(direction.x, 0, direction.y)
 			var edge := previous + axis * 0.63

@@ -25,7 +25,7 @@ void vertex() {
 
 void fragment() {
     vec3 grain = texture(grain_map, UV2).rgb - vec3(0.5);
-    float variation = 0.12 * grain.r + 0.21 * grain.b;
+    float variation = 0.17 * grain.r + 0.32 * grain.b;
     float sheen = 0.20;
     float metal = 0.0;
     if (surface_family > 0.5 && surface_family < 1.5) {

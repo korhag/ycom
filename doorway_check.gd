@@ -175,7 +175,8 @@ func _play_jamb(cell: Vector2i, hostile: Vector2i) -> void:
 	mission.click_tile(far_side, -1)
 	var clips := false
 	var frames := 0
-	while mission.locked and frames < 1200:
+	var deadline := Time.get_ticks_msec() + 20000
+	while mission.locked and Time.get_ticks_msec() < deadline:
 		await mission.get_tree().process_frame
 		var current := _clearance_points(actor)
 		for i in current.size():

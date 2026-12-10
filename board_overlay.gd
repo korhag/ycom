@@ -68,16 +68,16 @@ func _draw_unit(unit: Dictionary, blast: Dictionary) -> void:
 	var id: int = unit.id
 	var selected: bool = id == mission.selected and mission.battle.side == "player"
 	var endangered: bool = not blast.is_empty() and id in blast.units
+	if not unit.hostile and not selected and not endangered:
+		return
 	var hp_shown: int = mission.display_hp[id]
 	var mark := _project(mission.label_origin(id) + Vector3.UP * 1.78)
 	var tint := RED if unit.hostile else (CREAM if selected else TEAL)
-	var left := mark - Vector2(11, 3)
-	draw_rect(Rect2(left - Vector2(2, 2), Vector2(26, 8)), INK)
-	var spacing: float = 22.0 / unit.max_hp
-	for hp in unit.max_hp:
-		draw_rect(Rect2(left.x + hp * spacing, left.y, spacing - 0.8, 4), tint if hp < hp_shown else Color("#68706a"))
+	var left := mark - Vector2(9, 2)
+	draw_rect(Rect2(left - Vector2(1, 1), Vector2(20, 5)), INK)
+	draw_rect(Rect2(left, Vector2(18.0 * hp_shown / unit.max_hp, 2)), tint)
 	if unit.grenades > 0:
-		_grenade_pip(mark + Vector2(18, -1), tint)
+		_grenade_pip(mark + Vector2(15, -1), tint)
 	if endangered:
 		var words := "−%d" % blast.damage if unit.hostile else "Ally  −%d" % blast.damage
 		_caption(mark - Vector2(0, 16), words, RED if unit.hostile else ALLY_ALERT)

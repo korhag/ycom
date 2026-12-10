@@ -4,6 +4,9 @@ const TILE := 1.6
 const BlastEffect := preload("res://blast_effect.gd")
 const ATLAS := preload("res://art/depot_surface.jpg")
 const GROUND_MARKS := preload("res://art/depot_marks.png")
+const APRON := preload("res://art/depot_apron.jpg")
+const APRON_CORNER := Vector2(-14, -12)
+const APRON_EXTENT := Vector2(44, 34)
 const PAINT := 0
 const PLASTER := 1
 const PAVING := 2
@@ -12,16 +15,14 @@ const GLASS := 4
 const GRILLE := 5
 const TREAD := 6
 const STEEL := 7
-const ROUTE := 8
 const WORKS := 9
-const EMBLEM := 10
 const WARNING_SIGN := 11
 const BRICK := 12
 const RUBBER := 13
+const BALLAST := 14
 const HAZARD := 15
-const CREAM := Color("#d9c59c")
-const TEAL := Color("#377b79")
-const IRON := Color("#454e50")
+const CREAM := Color("#cdbc97")
+const IRON := Color("#484b47")
 const DARK := Color("#313a40")
 const STEEL_EDGE := Color("#939d9a")
 const YELLOW := Color("#b68e49")
@@ -187,7 +188,7 @@ func _sign_end(x: float,y: float,z: float,w: float,h: float,tile: int,col: Color
 func _ground_mark(x: float,z: float,w: float,d: float,col: Color,y: float = 0.013,tex: int = PAINT) -> void:
 	batch.quad(_pos(x-w/2,y,z-d/2),_pos(x+w/2,y,z-d/2),_pos(x+w/2,y,z+d/2),_pos(x-w/2,y,z+d/2),col,tex)
 
-func _contact(x: float,z: float,w: float,d: float,density: float) -> void:
+func _contact(x: float,z: float,w: float,d: float,density: float,height := 0.023) -> void:
 	if assembling != null:
 		assembling.contact = contact_transforms.size()
 		var basis := Basis(Vector3.UP, rotation_y) * Basis.from_scale(Vector3(w, 1.0, d))
@@ -197,7 +198,7 @@ func _contact(x: float,z: float,w: float,d: float,density: float) -> void:
 	var inner := Color(0.07,0.09,0.10,density)
 	var outer := Color(0.07,0.09,0.10,0)
 	var n := Vector3.UP
-	var center := _pos(x,0.023,z)
+	var center := _pos(x,height,z)
 	for i in 24:
 		var a := TAU*i/24.0
 		var b := TAU*(i+1)/24.0
@@ -261,7 +262,10 @@ func build(battle) -> void:
 		_finish_piece(piece, Vector2i(edge.x, edge.y))
 		panels[edge] = piece
 	assembling = null
-	batch = scenery
+	var fixed := scenery.make_mesh(material)
+	fixed.name = "DepotGeometry"
+	fixed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(fixed)
 	if not tram_cells.is_empty():
 		var first: Vector2i = tram_cells[0]
 		var last := first
@@ -273,12 +277,13 @@ func build(battle) -> void:
 		rotation_y = 0
 		var carriage_size := Vector3(size.x*TILE - 0.38, 2.89, size.y*TILE - 0.38)
 		tram_bounds = AABB(origin - Vector3(carriage_size.x * 0.5, -0.06, carriage_size.z * 0.5), carriage_size)
+		batch = Batch.new()
 		_tram(carriage_size.x, carriage_size.z)
+		var carriage := batch.make_mesh(material)
+		carriage.name = "Tram"
+		add_child(carriage)
 	origin = Vector3.ZERO
 	rotation_y = 0
-	var fixed := batch.make_mesh(material)
-	fixed.name = "DepotGeometry"
-	add_child(fixed)
 	var shadow_mat := StandardMaterial3D.new()
 	shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -338,14 +343,7 @@ func _yard_floor() -> void:
 	var cx := (w-TILE)/2
 	var cz := (d-TILE)/2
 	_box(cx,-0.26,cz,w+0.10,0.38,d+0.10,Color("#585957"),PAVING)
-	for x in 14:
-		for z in 10:
-			var interior := x >= 9 and x <= 12 and z >= 1 and z <= 5
-			var base := Color("#938b7c") if interior else Color("#818585")
-			var tint := base.lerp(Color("#aba18a"),rng.randf_range(0.0,0.19)).darkened(rng.randf_range(0.0,0.055))
-			origin = Vector3(x*TILE,0,z*TILE)
-			rotation_y = float(rng.randi_range(0,3))*PI*0.5
-			_box(0,-0.042,0,TILE-0.012,0.081,TILE-0.012,tint,PAVING)
+	_build_apron(Vector2(w,d))
 	origin = Vector3.ZERO
 	rotation_y = 0.0
 	_surroundings()
@@ -363,6 +361,8 @@ func _yard_floor() -> void:
 	for x in range(9,13):
 		_ground_mark(x*TILE,5.66*TILE,1.45,0.085,YELLOW.darkened(0.07))
 	# Embedded rails and individual sleepers visible on both ends of the carriage.
+	for x in range(8):
+		_ground_mark(x*TILE,0.78,TILE,2.69,Color("#686357"),0.003,BALLAST)
 	for z in [-0.26,1.83]:
 		_box(5.62,0.018,z,12.80,0.044,0.19,Color("#534f48"),STEEL)
 		_box(5.62,0.047,z,12.8,0.029,0.087,STEEL_EDGE,STEEL)
@@ -370,17 +370,35 @@ func _yard_floor() -> void:
 		var px := -0.45+i*0.60
 		for pz in [-0.42,2.0]:
 			_box(px,0.026,pz,0.18,0.038,0.23,Color("#6b6760"),TREAD)
-	# Perimeter trim makes the traversable boundary legible without obstructing movement.
-	_box(cx,-0.02,15.16,w+0.02,0.10,0.08,IRON,STEEL)
-	_box(21.56,-0.02,cz,0.08,0.1,d+0.02,IRON,STEEL)
-	for x in range(14):
-		_ground_mark(x*TILE,15.05,0.13,0.045,CREAM)
 	# Twin painted lines at the front of the workshop apron.
 	for offset in [-0.09,0.09]:
 		_ground_mark(18.42,8.67+offset,3.00,0.038,Color("#baa885"))
 
+func _build_apron(board_extent: Vector2) -> void:
+	var asphalt := StandardMaterial3D.new()
+	asphalt.albedo_texture = APRON
+	asphalt.roughness = 0.96
+	asphalt.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(asphalt)
+	_apron_surface(surface, APRON_CORNER, APRON_EXTENT, -0.151)
+	_apron_surface(surface, -Vector2.ONE * TILE * 0.5, board_extent, -0.0015)
+	var slab := MeshInstance3D.new()
+	slab.name = "Apron"
+	slab.mesh = surface.commit()
+	slab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(slab)
+
+func _apron_surface(surface: SurfaceTool, corner: Vector2, span: Vector2, height: float) -> void:
+	for vertex: Vector2 in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.ZERO, Vector2.ONE, Vector2.DOWN]:
+		var world := corner + vertex * span
+		surface.set_normal(Vector3.UP)
+		surface.set_uv((world - APRON_CORNER) / APRON_EXTENT)
+		surface.add_vertex(Vector3(world.x, height, world.y))
+
 func _barrier() -> void:
-	var color := YELLOW.darkened(rng.randf_range(0.00,0.07))
+	var color := Color("#8b8374").darkened(rng.randf_range(0.00,0.11))
 	_contact(0,0,2.10,1.06,0.26)
 	# The linked barriers are extruded Jersey profiles with a worn, sloped shoulder.
 	var hw := 0.79
@@ -410,7 +428,7 @@ func _barrier() -> void:
 				batch.quad(b,a,e,c,color.darkened(0.10),PLASTER)
 	_ground_mark(0,0,1.58,0.306,color.lightened(0.12),0.911,PLASTER)
 	for x in [-0.60,0.56]:
-		_box(x,0.75,0.172,0.12,0.12,0.036,Color("#e6d4a6"))
+		_box(x,0.75,0.172,0.16,0.09,0.036,Color("#b39b6d"),PLASTER)
 	for i in 9:
 		var px := rng.randf_range(-0.7,0.68)
 		var y := rng.randf_range(0.33,0.64)
@@ -436,7 +454,7 @@ func _crate(cell: Vector2i) -> void:
 	rotation_y = 0
 
 func _drum() -> void:
-	var enamel := Color("#ad4d3c")
+	var enamel := Color("#925342")
 	var seam := Color("#673e35")
 	_contact(0, 0, 1.22, 1.12, 0.31)
 	_tube(Vector3(0, 0.025, 0), Vector3(0, 1.04, 0), 0.426, enamel, 16, PAINT)
@@ -483,7 +501,7 @@ func _rubble(kind: String, cell: Vector2i) -> void:
 		var height := random.randf_range(0.055, 0.145)
 		var color := tone.darkened(random.randf_range(0.03, 0.33))
 		if kind == "wall" and i % 3 == 0:
-			color = TEAL.darkened(0.21)
+			color = Color("#76665b")
 		_shell(random.randf_range(-0.12, 0.12), height * 0.5, distance, width * random.randf_range(0.45, 1.12), height, depth, color, 0.055, 0.029, surface)
 	rotation_y = random.randf_range(-PI, PI)
 	if kind == "drum":
@@ -530,34 +548,33 @@ func _wall(edges: Dictionary, edge: Vector3i, piece: Piece) -> void:
 	var side := edge.z == 0
 	rotation_y = PI/2.0 if side else 0.0
 	var w := TILE+0.02
-	_box(0,0.26,0,w,0.51,0.36,TEAL.darkened(0.15),BRICK)
-	_box(0,0.515,0,w,0.06,0.42,Color("#8e9281"),PLASTER)
+	var brick_tint := Color("#836c59").lerp(Color("#636158"), 0.26 * float((cell.x + cell.y) % 3))
+	_box(0,0.26,0,w,0.52,0.36,brick_tint,BRICK)
+	_box(0,0.52,0,w,0.052,0.41,Color("#766f60"),PLASTER)
 	# Keep this low masonry when a section in front of a soldier cuts away.
 	piece.low = batch.make_resource(material)
 	piece.low_bounds = piece.low.get_aabb()
-	_box(0,0.83,0,w,0.59,0.31,TEAL,PLASTER)
-	_box(0,1.14,0,w,0.052,0.34,CREAM.darkened(0.14),STEEL)
-	var pane := (cell.x+cell.y)%4 != 0
-	if cell.y==0 and cell.x==10:
-		pane = false
-	if pane:
-		_box(0,1.34,0,w,0.38,0.26,CREAM.darkened(0.12),BRICK)
-		_box(0,2.02,0,w-0.14,1.00,0.14,Color("#6e8180"),GLASS)
-		for z in [-0.088,0.088]:
-			for x in [-0.73,-0.27,0.27,0.73]:
-				_box(x,2.04,z,0.043,1.05,0.04,IRON)
-			for y in [1.53,1.90,2.54]:
-				_box(0,y,z,w-0.09,0.048,0.041,IRON)
-		_box(0,1.50,0,w+0.036,0.075,0.38,STEEL_EDGE,STEEL)
+	var former_window := (cell.x + cell.y * 2) % 4 == 1
+	if former_window:
+		_box(0,1.23,0,w,1.42,0.31,brick_tint,BRICK)
+		_box(0,2.14,0,w-0.21,0.42,0.21,Color("#4c5150"),GLASS)
+		for z in [-0.119,0.119]:
+			_box(0,1.94,z,w-0.15,0.044,0.064,IRON)
+			_box(0,2.34,z,w-0.15,0.041,0.064,IRON)
+			for x in [-0.42,0.06,0.44]:
+				_box(x,2.14,z,0.036,0.40,0.048,IRON)
+		_box(0,2.49,0,w,0.27,0.30,brick_tint,BRICK)
 	else:
-		_box(0,1.87,0,w,1.44,0.28,Color("#b3a58c"),BRICK)
-		if cell.y==0 and cell.x==10:
-			_box(0,2.02,0.16,1.50,0.51,0.075,IRON)
-			_sign_front(0,2.02,0.202,1.44,0.46,WORKS)
-		elif side:
-			_box(0.15,1.68,0.18,0.46,0.55,0.16,Color("#6c7f75"),STEEL)
-			_sign_front(0.15,1.67,0.267,0.31,0.20,WARNING_SIGN)
-			_tube(Vector3(-0.18,1.36,0.17),Vector3(-0.18,2.54,0.17),0.036,IRON)
+		var sheet := Color("#77736a") if (cell.x+cell.y)%2 == 0 else Color("#766352")
+		_box(0,1.57,0,w,2.13,0.28,sheet,STEEL)
+		for position in [-0.66,-0.40,-0.14,0.12,0.38,0.64]:
+			_box(position,1.57,0,0.035,2.06,0.319,sheet.lightened(0.066),STEEL)
+		if not side and cell.y == 0 and cell.x == 10:
+			_box(0,2.11,0.160,1.46,0.42,0.051,IRON,STEEL)
+			_sign_front(0,2.11,0.188,1.35,0.34,WORKS,Color("#b1a895"))
+		elif (cell.x+cell.y)%3 == 1:
+			_box(-0.24,1.03,0.165,0.67,0.51,0.059,Color("#8e7962"),STEEL)
+			_sign_front(-0.24,1.05,0.198,0.28,0.16,WARNING_SIGN,Color("#a69b84"))
 	for x in [-0.739,0.739]:
 		_box(x,1.60,0,0.097,2.08,0.34,Color("#858a7c"),STEEL)
 	_box(0,2.63,0,w+0.025,0.12,0.39,IRON,STEEL)
@@ -638,103 +655,78 @@ func pick_target(ray_origin: Vector3, ray_direction: Vector3, grenade: bool) -> 
 	return picked
 
 func _tram(length: float,width: float) -> void:
-	# Riveted two-tone electric car on two sprung bogies. Wheels and fenders sit inside
-	# the blocked footprint, so the platform beside the carriage is always walkable.
-	var l := length*0.5
-	var w := width*0.5
-	_contact(0,0,length+0.34,width+0.46,0.46)
-	for bx in [-l*0.62,l*0.62]:
-		_shell(bx,0.43,0,2.22,0.34,width-0.47,IRON,0.18,0.04,STEEL)
-		for offset in [-0.67,0.67]:
-			for sign_z in [-1.0,1.0]:
-				var z: float = sign_z*(w-0.27)
-				_tube(Vector3(bx+offset,0.42,z-0.088),Vector3(bx+offset,0.42,z+0.088),0.33,DARK,14,STEEL)
-				_tube(Vector3(bx+offset,0.42,z-0.11),Vector3(bx+offset,0.42,z+0.11),0.17,Color("#757a75"),12)
-		for sign_z in [-1.0,1.0]:
-			_box(bx,0.53,sign_z*(w-0.12),1.83,0.16,0.13,Color("#596365"),STEEL)
-			for sx in [-0.62,0.62]:
-				_tube(Vector3(bx+sx,0.54,sign_z*(w-0.10)),Vector3(bx+sx,0.70,sign_z*(w-0.10)),0.112,IRON)
-	_shell(0,0.75,0,length-0.17,0.29,width-0.09,Color("#485350"),0.34,0.045,STEEL)
-	_shell(0,1.18,0,length,0.94,width,TEAL,0.42,0.055)
-	_shell(0,1.60,0,length+0.025,0.073,width+0.026,CREAM,0.45,0.015)
-	_shell(0,2.00,0,length-0.055,0.78,width-0.035,CREAM,0.42,0.024)
-	_shell(0,2.48,0,length-0.060,0.28,width-0.055,CREAM,0.41,0.032)
-	# The roof has a cambered cross-section and a raised central ventilator.
-	_shell(0,2.66,0,length+0.02,0.15,width+0.08,Color("#8b9187"),0.46,0.055,STEEL)
-	_shell(0,2.76,0,length-0.15,0.16,width-0.17,Color("#a1a192"),0.43,0.062,STEEL)
-	_shell(0,2.86,0,length-0.62,0.12,width-0.58,Color("#a9a598"),0.37,0.048,STEEL)
-	for side_z in [-1.0,1.0]:
-		var z: float = side_z*(w-0.010)
-		_box(0,0.815,z,length-0.84,0.06,0.038,Color("#a0a392"),STEEL)
-		_box(0,1.50,z,length-0.84,0.030,0.038,YELLOW.lightened(0.10))
-		# Warm brass window surrounds and recessed, independently shaded panes.
-		var count := 9
-		var span := length-1.04
-		var pitch := span/count
-		for i in count:
-			var x := -span*0.5+(i+0.5)*pitch
-			if i==1 or i==7:
-				_train_doors(x,z,side_z,pitch)
-				continue
-			_box(x,2.045,z,pitch-0.12,0.73,0.033,Color("#7e745e"))
-			_box(x,2.05,z+0.022*side_z,pitch-0.18,0.66,0.036,Color("#526768"),GLASS)
-			_box(x,2.227,z+0.047*side_z,pitch-0.16,0.035,0.026,Color("#c2b498"))
-			_box(x,2.03,z+0.047*side_z,0.034,0.66,0.025,Color("#9b927b"))
-			# Fluting and panel seams make a worn carriage read as assembled sheet metal.
-			_box(x-pitch*0.48,1.16,z+0.012*side_z,0.027,0.63,0.022,Color("#497574"))
-			for height in [1.01,1.13,1.26]:
-				_box(x,height,z+0.014*side_z,pitch-0.27,0.018,0.024,TEAL.lightened(0.055))
-		if side_z>0:
-			_sign_front(-0.65,1.20,w+0.022,0.56,0.45,EMBLEM)
-			_sign_front(0.6,2.499,w-0.016,1.41,0.237,ROUTE)
-	# Front windscreen and destination blind are visible from the fixed game camera.
-	for side_x in [-1.0,1.0]:
-		var x: float = side_x*(l-0.017)
-		_box(x,2.023,0,0.030,0.76,width-0.91,Color("#857b64"))
-		for z in [-0.43,0.43]:
-			_box(x+0.022*side_x,2.04,z,0.032,0.62,(width-1.13)*0.49,Color("#4d686b"),GLASS)
-			_box(x+0.036*side_x,2.20,z,0.024,0.023,(width-1.12)*0.49,CREAM)
-			_tube(Vector3(x+0.063*side_x,1.82,z-0.18),Vector3(x+0.063*side_x,2.02,z+0.16),0.017,DARK,6)
-		for z in [-0.70,0.70]:
-			_tube(Vector3(x,1.25,z),Vector3(x+0.073*side_x,1.25,z),0.14,IRON,12)
-			_tube(Vector3(x+0.069*side_x,1.25,z),Vector3(x+0.088*side_x,1.25,z),0.096,Color("#f6d69e"),12)
-		_box(x+0.010*side_x,0.70,0,0.16,0.18,width-0.73,Color("#414c4d"),RUBBER)
-		_box(x-0.020*side_x,0.49,0,0.21,0.17,0.32,IRON,STEEL)
-		if side_x>0:
-			_sign_end(x+0.006,2.48,0,1.70,0.235,ROUTE)
-			_sign_end(x+0.01,1.22,0,0.40,0.30,EMBLEM)
-	for j in [-3.6,-1.80,0.0,1.80,3.6]:
-		_box(j,2.936,0,0.044,0.025,width-0.95,Color("#7f837a"),STEEL)
-	for x in [-l*0.50,l*0.44]:
-		_shell(x,3.015,0,1.49,0.20,width*0.50,Color("#7e8882"),0.10,0.044,STEEL)
-		_ground_mark(x,0,1.21,width*0.36,Color("#a4a498"),3.121,GRILLE)
-	# Stowed diamond pantograph and porcelain insulators.
-	for x in [-0.52,0.52]:
-		for z in [-0.29,0.29]:
-			_tube(Vector3(x,2.92,z),Vector3(x,3.10,z),0.078,CREAM,8)
-	_box(0,3.105,0,1.36,0.075,0.71,IRON,STEEL)
-	for z in [-0.21,0.21]:
-		_tube(Vector3(-0.50,3.14,z),Vector3(0.69,3.50,z),0.040,IRON,8)
-		_tube(Vector3(0.69,3.50,z),Vector3(-0.02,3.80,z),0.034,Color("#8d7256"),8)
-		_tube(Vector3(0.50,3.14,z),Vector3(-0.69,3.50,z),0.040,IRON,8)
-		_tube(Vector3(-0.69,3.50,z),Vector3(-0.02,3.80,z),0.034,Color("#8d7256"),8)
-	_tube(Vector3(-0.02,3.80,-0.53),Vector3(-0.02,3.80,0.53),0.05,IRON,8)
-	# Fine paint loss clustered along the sill and the panel edges, within the teal band.
-	for i in 76:
-		var x := rng.randf_range(-l+0.58,l-0.58)
-		var y := rng.randf_range(0.87,1.47)
-		var chip := [Color("#75918a"),Color("#788780"),Color("#977d60")][i%3] as Color
-		_sign_front(x,y,w+0.029,rng.randf_range(0.022,0.066),rng.randf_range(0.009,0.026),PAINT,chip)
+	# The switching engine is parked against the work bay with its radiator covers off.
+	var half_length := length * 0.5
+	var rail_side := width * 0.5
+	var underframe := Color("#45453e")
+	var engine := Color("#666351")
+	var cab := Color("#777365")
+	var plate := Color("#5b4c3d")
+	_contact(0,0,length + 1.04,width + 1.20,0.37)
+	_shell(0,.66,0,length,0.38,width,underframe,0.15,0.034,STEEL)
+	for truck in [-half_length + 1.62, half_length - 1.89]:
+		for wheel in [-0.57, 0.57]:
+			for side in [-1.0,1.0]:
+				var x: float = truck + wheel
+				var z: float = side*(rail_side - .15)
+				_tube(Vector3(x,.36,z-.11),Vector3(x,.36,z+.11),.34,DARK,14,STEEL)
+				_tube(Vector3(x,.36,z-.126),Vector3(x,.36,z+.126),.146,IRON,12,STEEL)
+		_box(truck,.53,0,1.74,.19,width-.10,underframe,STEEL)
 
-func _train_doors(x: float, z: float, side_z: float, pitch: float) -> void:
-	var w := pitch*0.88
-	_box(x,1.58,z,w,1.68,0.055,Color("#4b5755"))
-	for k in [-1.0,1.0]:
-		var px: float = x+k*w*0.25
-		_box(px,1.58,z+side_z*0.032,w*0.465,1.60,0.031,CREAM.darkened(0.08))
-		_box(px,1.92,z+side_z*0.051,w*0.33,0.67,0.028,Color("#526768"),GLASS)
-		_box(px,1.17,z+side_z*0.050,w*0.32,0.43,0.024,TEAL)
-	_box(x,0.73,z+side_z*0.052,w+0.13,0.085,0.14,Color("#8b8e81"),TREAD)
+	var cab_center := half_length - 1.64
+	var hood_end := -half_length + .27
+	var hood_width := width - .46
+	var hood_length := cab_center - 1.29 - hood_end
+	var hood_center := hood_end + hood_length * .5
+	_shell(hood_center,1.56,0,hood_length,1.53,hood_width,engine,.19,.067,STEEL)
+	_shell(hood_center,2.36,0,hood_length-.21,.29,hood_width-.08,Color("#727066"),.17,.087,STEEL)
+	_box(hood_center,2.53,0,hood_length-.42,.058,.21,underframe,STEEL)
+	_shell(cab_center,1.97,0,2.92,2.28,width-.12,cab,.15,.051,STEEL)
+	_shell(cab_center,3.15,0,3.04,.22,width+.01,Color("#626159"),.16,.072,STEEL)
+	_box(cab_center-.39,3.29,0,.58,.10,.58,underframe,GRILLE)
+	_tube(Vector3(hood_end+1.31,2.50,-.36),Vector3(hood_end+1.31,2.95,-.36),.101,DARK,10,STEEL)
+	_tube(Vector3(hood_end+1.31,2.91,-.36),Vector3(hood_end+1.31,2.97,-.36),.143,IRON,10,STEEL)
+
+	for side in [-1.0,1.0]:
+		var hood_face: float = side*hood_width*.5
+		var door_face: float = side*(rail_side-.058)
+		for panel in 5:
+			var px := hood_end + (panel + .52) * hood_length / 5.0
+			var shade := engine.lerp(plate, .18 * float(panel%3))
+			_box(px,1.50,hood_face,hood_length/5.0-.07,1.16,.046,shade,STEEL)
+			if panel in [0, 3]:
+				_box(px,1.67,hood_face + side*.044,hood_length/5.0-.23,.59,.055,underframe,GRILLE)
+			elif panel == 2 and side > 0:
+				_sign_front(px,1.48,hood_face+.030,.57,.27,WARNING_SIGN,Color("#9b9179"))
+			_box(px-.27,1.37,hood_face + side*.052,.12,.035,.031,IRON,STEEL)
+		_box(cab_center-.74,1.81,door_face,1.02,1.79,.042,Color("#6f6958"),STEEL)
+		_box(cab_center+.56,2.47,door_face,1.01,.63,.067,underframe,STEEL)
+		_box(cab_center+.56,2.47,door_face + side*.038,.87,.49,.043,Color("#505653"),GLASS)
+		_box(cab_center+.59,1.51,door_face,1.12,.53,.052,plate,STEEL)
+		for rung in 3:
+			_box(cab_center-.72,.27+rung*.23,door_face + side*.095,.57,.054,.18,IRON,TREAD)
+		_tube(Vector3(cab_center-.21,.62,door_face),Vector3(cab_center-.21,1.86,door_face),
+			.021,STEEL_EDGE.darkened(.25),7)
+		for patch in 11:
+			var x := rng.randf_range(hood_end+.24,half_length-.27)
+			var z := hood_face+.029 if x < cab_center-1.44 else door_face+.062
+			if side > 0:
+				_sign_front(x,rng.randf_range(.89,1.19),z,rng.randf_range(.08,.34),
+					rng.randf_range(.045,.11),STEEL,Color("#907858"))
+
+	for side in [-1.0,1.0]:
+		var x: float = half_length * side
+		var end_tint := Color("#625850")
+		_box(x,.63,0,.17,.35,width-.23,end_tint,STEEL)
+		_box(x+side*.108,.51,0,.17,.17,.50,DARK,STEEL)
+		for z in [-.83,.83]:
+			_tube(Vector3(x,1.06,z),Vector3(x+side*.077,1.06,z),.094,IRON,10,STEEL)
+			_tube(Vector3(x+side*.074,1.06,z),Vector3(x+side*.089,1.06,z),.065,Color("#8c8067"),10,STEEL)
+		if side < 0:
+			_box(x+.247,1.70,0,.08,1.05,hood_width-.34,underframe,GRILLE)
+		else:
+			_box(x-.206,2.45,0,.056,.58,width-.87,Color("#444a49"),GLASS)
+			_box(x-.169,2.45,0,.036,.62,.075,IRON,STEEL)
 
 func _decal(x: float,z: float,width: float,depth: float,index: int,angle: float = 0.0,height: float = 0.016) -> void:
 	var center := Vector3(x,height,z)
@@ -754,20 +746,16 @@ func _yard_markings() -> void:
 		_decal(pos.x,pos.y,2.75,2.30,rng.randi_range(11,13),rng.randf_range(-PI,PI))
 	for pos in [Vector2(6.2,11.0),Vector2(7.8,12.1),Vector2(17.5,7.5)]:
 		_decal(pos.x,pos.y,1.65,3.0,8,rng.randf_range(-0.8,0.4))
+	for spot in [Vector2(15.4,2.2),Vector2(17.8,3.3),Vector2(18.9,6.7),Vector2(12.4,6.3)]:
+		_decal(spot.x,spot.y,2.9,1.93,14,0.40,0.019)
+	for spot in [Vector2(1.6,12.6),Vector2(4.1,13.6),Vector2(8.4,14.2),Vector2(12.7,13.7),Vector2(20.0,10.8)]:
+		_decal(spot.x,spot.y,4.1,2.75,15,-0.22,0.018)
 	_decal(13.7,8.70,2.25,0.35,10)
 
 func _surroundings() -> void:
 	# Service road and ballast continue beyond the tactical area, with a modest kerb
 	# at the playable edge. Everything outside that kerb is set dressing.
-	_ground_mark(8,4,188,164,Color("#676d69"),-0.165,PAVING)
-	for x in range(-6,8):
-		for z in range(-4,6):
-			var px := x*4.7
-			var pz := z*4.5
-			if px>0.6 and px<20.6 and pz>0.5 and pz<14.4:
-				continue
-			var grey := Color("#68706e").lerp(Color("#7b7b6e"),rng.randf_range(0.12,0.43))
-			_ground_mark(px,pz,4.69,4.49,grey,-0.150,PAVING)
+	_ground_mark(8,4,188,164,Color("#7a7165"),-0.169,PAVING)
 	# Visible apron in the foreground, with a faded edge marking along the kerb.
 	for x in range(-3,18):
 		_box(x*TILE,-0.105,15.46,TILE-0.012,0.10,0.44,Color("#80837b"),PAVING)
@@ -779,9 +767,9 @@ func _surroundings() -> void:
 	_track(-17.5,32.5,-4.3)
 	_track(-18.3,-0.81,0.80)
 	# A low, aged retaining wall with open steel railings marks the back of the yard.
-	var wall_color := Color("#68766d")
 	for i in range(-6,10):
 		var x := i*3.4
+		var wall_color := Color("#6a685d").lerp(Color("#8b7e67"), 0.12 * float(posmod(i, 4)))
 		_box(x,0.49,-7.2,3.40,1.30,0.40,wall_color,BRICK)
 		_box(x,1.16,-7.2,3.44,0.105,0.48,Color("#7d867b"),PLASTER)
 		_box(x-1.64,1.79,-7.18,0.098,1.29,0.098,Color("#4b5655"),STEEL)
@@ -789,6 +777,17 @@ func _surroundings() -> void:
 			_box(x,y,-7.18,3.45,0.060,0.058,Color("#5e6a66"),STEEL)
 		for k in range(1,6):
 			_box(x-1.68+k*0.55,1.86,-7.18,0.029,0.85,0.026,Color("#66706a"),STEEL)
+	# The visible back of the service buildings continues past the playable fence.
+	var brick := Color("#817264")
+	_box(21.4,2.70,-10.1,15.0,5.62,4.73,brick,BRICK)
+	_box(21.4,5.52,-10.1,15.4,.18,4.98,Color("#595b52"),STEEL)
+	for bay in [15.4,21.4,27.4]:
+		_box(bay,1.47,-7.69,3.09,3.14,.10,Color("#65625a"),GRILLE)
+		_box(bay,3.16,-7.64,3.42,.16,.22,IRON,STEEL)
+		_box(bay,4.05,-7.65,3.68,.56,.10,Color("#514e46"),GLASS)
+		for column in [-1.27,-.43,.43,1.27]:
+			_box(bay+column,4.05,-7.57,.043,.57,.057,IRON,STEEL)
+		_box(bay-1.77,2.71,-7.72,.23,5.54,.16,brick.darkened(.16),BRICK)
 	# Catenary posts sit on the far side of the tram and never project over the crew.
 	for px in [-3.65,9.1]:
 		_shell(px,0.20,-2.50,0.63,0.66,0.58,Color("#737875"),0.06,0.035,PAVING)
@@ -811,6 +810,7 @@ func _surroundings() -> void:
 		var z := 5.98+r*0.26
 		_box(-5.37,0.15,z,4.83,0.07,0.21,Color("#605c55"),STEEL)
 		_box(-5.37,0.236,z,4.81,0.10,0.08,Color("#82796c"),STEEL)
+	_service_shelter()
 	# Small industrial cable reels; individual end boards, hubs, axle, coiled cable.
 	for info in [[-3.58,9.0,0.84],[-5.13,9.48,0.66],[24.42,2.94,0.78]]:
 		var x: float = info[0]
@@ -818,6 +818,7 @@ func _surroundings() -> void:
 		var radius: float = info[2]
 		var length := radius*1.46
 		var y := radius-0.14
+		_contact(x,z,2.5*radius,2.2*radius,0.25,-0.134)
 		for dir in [-1.0,1.0]:
 			var pz: float = z+dir*length*0.5
 			_tube(Vector3(x,y,pz-0.065),Vector3(x,y,pz+0.065),radius,Color("#8a7d65"),16,WOOD)
@@ -835,10 +836,37 @@ func _surroundings() -> void:
 	for spot in [Vector2(-3.2,8.91),Vector2(23,3.9),Vector2(-0.5,17.5),Vector2(8.2,17.5)]:
 		_decal(spot.x,spot.y,3.3,1.87,4,0,-0.131)
 
+func _service_shelter() -> void:
+	# A small covered rack keeps repair tools and spare tram parts off the apron.
+	var x := -4.5
+	var z := 3.25
+	var frame_color := Color("#5b5143")
+	_contact(x,z,4.5,3.4,0.31,-0.132)
+	for dx in [-1.78,1.78]:
+		_box(x+dx,0.91,z+1.12,0.13,2.13,0.12,frame_color,WOOD)
+		_box(x+dx,1.13,z-1.12,0.13,2.58,0.12,frame_color,WOOD)
+	_box(x,1.96,z+1.12,3.67,0.12,0.15,frame_color,WOOD)
+	_box(x,2.41,z-1.12,3.67,0.12,0.15,frame_color,WOOD)
+	for panel in 6:
+		var left := x - 1.98 + panel * 0.66
+		var roof := Color("#766757").lerp(Color("#a28262"), 0.17 * float(panel % 4))
+		batch.quad(Vector3(left,2.52,z-1.36),Vector3(left+0.66,2.52,z-1.36),
+			Vector3(left+0.66,2.04,z+1.38),Vector3(left,2.04,z+1.38),roof,GRILLE)
+		_box(left+0.33,2.04,z+1.38,0.66,0.16,0.065,roof.darkened(0.12),GRILLE)
+		_box(left+0.33,0.86,z-1.09,0.65,1.91,0.058,roof.darkened(0.21),GRILLE)
+	_box(x-0.74,0.80,z-0.68,2.03,0.16,0.78,Color("#80694e"),WOOD)
+	for dx in [-1.60,0.13]:
+		_box(x+dx,0.32,z-0.66,0.12,0.93,0.66,frame_color,WOOD)
+	_shell(x+0.97,0.29,z-0.37,1.00,0.88,0.76,Color("#6a7164"),0.06,0.028,STEEL)
+	_box(x-0.93,0.97,z-0.65,0.56,0.24,0.38,Color("#8b5141"),STEEL)
+
 func _track(start_x: float,end_x: float,z: float) -> void:
 	var length := end_x-start_x
 	var mid := (start_x+end_x)*0.5
-	_ground_mark(mid,z,length,2.91,Color("#64665d"),-0.103,PAVING)
+	var beds := ceili(length / 3.3)
+	var bed_width := length / beds
+	for section in beds:
+		_ground_mark(start_x+(section+0.5)*bed_width,z,bed_width,2.91,Color("#6e6658"),-0.103,BALLAST)
 	for i in range(ceili(length/0.69)):
 		var x := start_x+0.34+i*0.69
 		_box(x,-0.025,z,0.23,0.14,2.59,Color("#696456"),WOOD)

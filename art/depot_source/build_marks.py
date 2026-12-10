@@ -1,11 +1,15 @@
 from PIL import Image,ImageDraw,ImageFont,ImageFilter
 import numpy as np
 import random
+from os import environ
 from pathlib import Path
 r=random.Random(203)
 rng=np.random.default_rng(203)
 n=256
 sheet=Image.new("RGBA",(4*n,4*n))
+system_font = (Path(environ["WINDIR"]) / "Fonts" / "arialbd.ttf" if "WINDIR" in environ
+               else Path("/usr/share/fonts/liberation/LiberationSans-Bold.ttf"))
+font = Path(environ.get("SWITCHYARD_ART_FONT", system_font))
 def put(idx,im):
     im=im.resize((n-8,n-8),Image.Resampling.LANCZOS)
     sheet.paste(im,((idx%4)*n+4,(idx//4)*n+4))
@@ -15,7 +19,7 @@ def weather(im, power=.4):
     return Image.fromarray(pix)
 def label(i,text):
     im=Image.new('RGBA',(650,190)); d=ImageDraw.Draw(im)
-    f=ImageFont.truetype('/usr/share/fonts/liberation/LiberationSans-Bold.ttf',152 if len(text)<7 else 103)
+    f=ImageFont.truetype(font,152 if len(text)<7 else 103)
     d.text((325,99),text,anchor='mm',font=f,fill=(234,214,164,208))
     # Break a few paint strokes with narrow stencil bridges.
     for x in [192,352,466]:d.rectangle((x,35,x+2,158),fill=(0,0,0,0))
@@ -56,4 +60,16 @@ for k in range(3):
             x,y=nx,ny
             if j==count//2 and split:crack(x,y,dx-3,dy+3,max(3,count//2),False)
     crack(22,34,5,3,38);put(11+k,im)
+for k, color in enumerate(((61,56,44), (145,117,77)), 14):
+    alpha=Image.new("L",(n,n))
+    brush=ImageDraw.Draw(alpha)
+    for _ in range(420):
+        x,y=r.gauss(128,38),r.gauss(128,25)
+        if x<20 or x>236 or y<22 or y>234:
+            continue
+        dx,dy=r.uniform(1,25),r.uniform(1,14)
+        brush.ellipse((x-dx,y-dy,x+dx,y+dy),fill=r.randrange(26,155))
+    stain=Image.new("RGBA",(n,n),color+(0,))
+    stain.putalpha(alpha.filter(ImageFilter.GaussianBlur(3.3)))
+    put(k,stain)
 sheet.save(Path(__file__).resolve().parent.parent / "depot_marks.png",optimize=True)
